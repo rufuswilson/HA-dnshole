@@ -1,5 +1,7 @@
 # ESP Hole ESPHome migration and implementation strategy
 
+> **Direction update, 23 November 2026:** This document records the original migration proposal. Compatibility with the original ESP-Hole firmware and format is no longer a project requirement. Recommendations below to copy or port its source, replicate its fixtures, or test against an unmodified original node are superseded. Develop the ESPHome component independently, define and test this project's own protocol, and complete the provenance and licensing review in [PROVENANCE.md](PROVENANCE.md). The reliability, security, partition, OTA and testing guidance remains useful subject to validation for the new implementation.
+
 ESP32 P4 DNS sinkhole and Home Assistant blocklist App
 
 Implementation proposal  |  23 November 2026  |  Source baseline 4672e534910c44d85a7a6c1760688615b53df6da
@@ -47,7 +49,7 @@ Data flow: sources → App fetch and build → immutable manifest and blob → n
 
 ## Compatibility contract
 
-At the pinned revision the node expects manifest format 2 with version, URL, size, count and SHA-256; size equals count × 8 and the upstream minimum is 10,000 domains. The blob is strictly ascending little-endian 64-bit FNV-1a domain hashes. Reproduce normalization, suffix matching, allowlist, parser behavior and hash vectors exactly; the hash-only representation has collision risk and is not a cryptographic identity. Capture exact existing wire examples and compatibility tests from code rather than assume stale comments describe present files. [1]
+At the pinned revision the node expects manifest format 1 with version, URL, size, count and SHA-256; size equals count × 8 and the upstream minimum is 10,000 domains. The blob is strictly ascending little-endian 64-bit FNV-1a domain hashes. Reproduce normalization, suffix matching, allowlist, parser behavior and hash vectors exactly; the hash-only representation has collision risk and is not a cryptographic identity. Capture exact existing wire examples and compatibility tests from code rather than assume stale comments describe present files. [1]
 
 App publication must keep the manifest and referenced binary consistent across concurrent refreshes. Publish a content-addressed immutable binary first, fsync it and its directory, then atomically switch the manifest; retain prior binaries long enough for in-flight clients and retry. First verify whether the unmodified updater accepts the selected absolute URL and server behavior. If its fixed path or URL behavior prevents immutability, implement and test a compatible retention strategy rather than claim atomicity. Return 503 until a validated artifact exists.
 
@@ -108,7 +110,7 @@ Pin an upstream commit, ESPHome release and ESP-IDF version; record HA OS, Super
 | Milestone | Deliverable and exit gate |
 | --- | --- |
 | 0 Baseline and rights | Inventory board, flash, PSRAM, current partition table, config and source commit; capture DNS behavior and performance. Confirm license grant and identify source terms. Freeze protocol fixtures and recovery images. |
-| 1 App and legacy node | Container generates format 2, publishes reachable manifest/blob and survives restart. An unmodified node downloads a fixture of at least 10,000 entries and blocks/forwards correctly. Bad size, hash, format or interrupted transfer retains previous list. Document exact measured evidence. |
+| 1 App and legacy node | Container generates format 1, publishes reachable manifest/blob and survives restart. An unmodified node downloads a fixture of at least 10,000 entries and blocks/forwards correctly. Bad size, hash, format or interrupted transfer retains previous list. Document exact measured evidence. |
 | 2 ESPHome service | Build and serial flash the P4 reference board; ESPHome owns Ethernet and lifecycle. IPv4/IPv6 UDP tests match frozen baseline; App outage leaves DNS and last valid list working. Entities report real state. |
 | 3 Resilience and OTA | A/B power-cut campaign, ordinary ESPHome OTA and rollback pass; reject oversized artifacts and firmware. Measure latency and memory during concurrent list update. Partition migration only released if its separate hardware gate passes. |
 | 4 Pilot and release | Run at least 72 hours with realistic client traffic and repeated updates; no unexplained reset or corrupt activation. Restore App from backup and recover a node by serial. Resolve critical defects, document limitations and publish compatibility matrix. |

@@ -65,6 +65,8 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(config, sync_display.update_schema(config, HAGEZI))
         for label in ("Advertised URL", "Custom sources", "Source URL", "Required source", "Allowlist", "Refresh interval (hours)", "Allow private network sources"):
             self.assertIn("name: " + label, translations)
+        self.assertIn("HaGeZi lists are GPL-3.0", translations)
+        self.assertIn("https://github.com/hagezi/dns-blocklists", translations)
 
     def test_hagezi_dropdown_choices(self):
         self.assertEqual(service.configured_sources({"hagezi": {"multi_list": "off", "threat_list": "off", "gambling_list": "off"}}), [])
@@ -85,10 +87,10 @@ class ContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid example choice"):
                 service.configured_sources({"example": {"choice": "wrong"}})
 
-    def test_pinned_hash_vectors(self):
+    def test_fnv1a_known_answers(self):
+        # FNV-1a 64-bit algorithm: https://www.ietf.org/archive/id/draft-eastlake-fnv-35.html
         for domain, expected in (("", 0xcbf29ce484222325), ("a", 0xaf63dc4c8601ec8c),
-                                 ("example.com", 0x576846634e2714c6),
-                                 ("ads.example.com", 0xc0933158979aa55e)):
+                                 ("hello", 0xa430d84680aabd0b)):
             self.assertEqual(service.domain_hash(domain), expected)
 
     def test_parser(self):
@@ -157,7 +159,10 @@ class ContractTests(unittest.TestCase):
                     self.assertEqual(status["sources"][0]["count"], 10000)
                     self.assertIsNotNone(status["last_success"])
                     with urlopen(admin_root + "/") as response:
-                        self.assertIn(b"Blocklist overview", response.read())
+                        page = response.read()
+                        self.assertIn(b"Blocklist overview", page)
+                        self.assertIn(b"HaGeZi lists are published under GPL-3.0", page)
+                        self.assertIn(b"https://github.com/hagezi/dns-blocklists/blob/main/LICENSE", page)
                 finally:
                     admin.shutdown()
                     admin.server_close()

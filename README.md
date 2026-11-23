@@ -1,6 +1,6 @@
 # ESP-Hole Home Assistant App
 
-This is an initial implementation of milestone 1 from [the migration strategy](ESP_Hole_Migration_Strategy.md). It independently generates the format consumed by upstream ESP-Hole at commit `4672e534910c44d85a7a6c1760688615b53df6da`. Hardware acceptance, Home Assistant installation, and comparison with the upstream generator remain unverified; this is not a completed milestone or production release.
+This is an initial Home Assistant blocklist generator for a planned ESP32-P4 ESPHome DNS component. Compatibility with the original ESP-Hole project is no longer a requirement. The existing binary format is provisional and may change before a component is released. Home Assistant installation and hardware acceptance remain unverified; this is not a production release. The [original strategy](ESP_Hole_Migration_Strategy.md) is retained as historical context and its supersession notice describes the current direction.
 
 ## Configure and run
 
@@ -27,7 +27,9 @@ hagezi:
   gambling_list: "off"
 ```
 
-The full configuration form contains additional disabled options. HaGeZi's Multi, Threat Intelligence and Gambling controls each permit one variant or `off`. Home Assistant may show shorter lists as radio buttons. Pro Plus and Ultimate are progressively more restrictive. The Threat Intelligence Feed medium and mini presets can supplement a Multi tier. The full feed currently exceeds the reference node's 14 MiB list slot, so it is not offered as a preset. Content and service lists can intentionally block those services. Consult [HaGeZi](https://github.com/hagezi/dns-blocklists) for descriptions, changes, and terms; presets use its live published lists and are maintained with app releases.
+The full configuration form contains additional disabled options. HaGeZi's Multi, Threat Intelligence and Gambling controls each permit one variant or `off`. Home Assistant may show shorter lists as radio buttons. Pro Plus and Ultimate are progressively more restrictive. The Threat Intelligence Feed medium and mini presets can supplement a Multi tier. The full feed currently exceeds the generator's provisional 14 MiB list limit, so it is not offered as a preset. Content and service lists can intentionally block those services. Consult [HaGeZi](https://github.com/hagezi/dns-blocklists) for descriptions, changes, and terms; presets use its live published lists and are maintained with app releases.
+
+HaGeZi states that its published lists are licensed under [GPL-3.0](https://github.com/hagezi/dns-blocklists/blob/main/LICENSE) and that a copy of the license must accompany redistribution. The app fetches the lists and creates a combined hash artifact; the obligations for sharing that artifact depend on the circumstances and need review. Other configured sources may have different terms. See [HaGeZi's licensing statement](https://github.com/hagezi/dns-blocklists/blob/main/README.md) and [PROVENANCE.md](PROVENANCE.md).
 
 Home Assistant's app form uses the displayed group choice as its stored value. Labels in `HAGEZI["display"]` therefore form part of the configuration contract and should not be changed without a migration.
 
@@ -41,8 +43,8 @@ The generator retains the previous manifest if a required source or build fails.
 
 ## Development and remaining gates
 
-Run `python -m unittest discover -s app/tests -v`. The tests cover upstream hash vectors, representative parser cases, encoding, minimum count, restart verification, and failed refresh retention. The generated blob has sorted unique little-endian FNV-1a 64-bit hashes and the manifest contains format, version, URL, size, count and SHA-256. Its maximum count fits the upstream 14 MiB slot.
+Run `python -m unittest discover -s app/tests -v`. The tests cover standard FNV-1a known answers, representative parser cases, encoding, minimum count, restart verification, and failed refresh retention. The generated blob has sorted unique little-endian FNV-1a 64-bit hashes and the manifest contains format, version, URL, size, count and SHA-256. The maximum count is currently capped at 14 MiB; set the final capacity when the component's flash layout is designed.
 
 With Docker running, build with `docker build -t esphole-ha-test:local app` and run `python app/tests/docker_smoke.py`. The smoke test creates temporary containers and a private network, checks publication from a 10,000-domain fixture and the HTTP interfaces, then restarts the app with the source offline. It removes its test containers and network afterward. This exercises the image directly, not installation or authentication through Supervisor ingress.
 
-Before release, obtain the upstream code reuse grant and review list terms, test the App on supported Supervisor versions and architectures, compare against the pinned original generator, and run the strategy's unmodified-node tests including interrupted and corrupted transfers, restart, DNS behavior, and backup/restore. The current implementation has no publication history UI, backoff/jitter, or automated blob cleanup. SHA-256 does not authenticate the publisher.
+Before release, complete the provenance and list-license review in [PROVENANCE.md](PROVENANCE.md), choose a license for this project, test the App on supported Supervisor versions and architectures, and test interrupted and corrupted transfers, restart, DNS behavior, and backup/restore with the new component. The current implementation has no publication history UI, backoff/jitter, or automated blob cleanup. SHA-256 does not authenticate the publisher.

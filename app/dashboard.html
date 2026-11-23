@@ -57,6 +57,9 @@
     dl { display:grid; grid-template-columns:130px 1fr; gap:12px 20px; margin:0; padding:0 0 20px; font-size:13px; }
     dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; font-family:ui-monospace,Consolas,monospace; }
     .footer { color:var(--muted); font-size:12px; margin-top:22px; }
+    .license-note { color:var(--muted); font-size:13px; margin:12px 0 0; }
+    .license-note a { color:var(--accent); }
+    .license-note a:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
     @media(max-width:600px) { main { padding:22px 16px 48px; } .topbar { margin-bottom:26px; } .heading { align-items:flex-start; flex-direction:column; } .refresh { width:100%; } .stats { grid-template-columns:1fr; } .metric { padding:16px 20px; } .metric + .metric { border-left:0; border-top:1px solid var(--line); } .metric-label { margin-bottom:4px; } .source { align-items:flex-start; flex-wrap:wrap; } .source-detail { width:100%; margin-left:21px; text-align:left; } dl { grid-template-columns:1fr; gap:3px; } dd { margin-bottom:10px; } }
   </style>
 </head>
@@ -83,6 +86,7 @@
     <div class="section-heading"><h2>Sources</h2><span class="caption">New hashes contributed to the last build</span></div>
     <div class="card"><ul class="source-list" id="sources"></ul><p class="empty" id="sources-empty">No source results yet.</p></div>
     <p class="footer">Sources can overlap, so contribution counts depend on their order.</p>
+    <p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> · <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p>
   </section>
   <details class="card"><summary>Publication details</summary><dl><dt>Version</dt><dd id="version">—</dd><dt>SHA-256</dt><dd id="digest">—</dd><dt>Binary URL</dt><dd id="url">—</dd></dl></details>
 </main>

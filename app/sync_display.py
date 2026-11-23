@@ -12,7 +12,9 @@ def build_translations(definition):
     groups, labels = definition["groups"], definition["display"]
     grouped = {item for choices in groups.values() for item in choices}
     lines = ["configuration:", "  advertised_url:", "    name: Advertised URL",
-             "  hagezi:", "    name: HaGeZi lists", "    fields:"]
+             "  hagezi:", "    name: HaGeZi lists",
+             '    description: "HaGeZi lists are GPL-3.0. Review their license and redistribution terms at https://github.com/hagezi/dns-blocklists before sharing generated lists."',
+             "    fields:"]
     for group in groups:
         lines.extend([f"      {group}:", f"        name: {json.dumps(labels[group], ensure_ascii=False)}"])
     for list_id in definition["lists"]:

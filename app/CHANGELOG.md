@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Added HaGeZi license information and links to the configuration and dashboard.
+
 ## 0.3.1
 
 - Added the dashboard's shield icon to the Home Assistant app listing and detail page.

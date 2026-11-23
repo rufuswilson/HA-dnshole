@@ -3,6 +3,7 @@ configuration:
     name: Advertised URL
   hagezi:
     name: HaGeZi lists
+    description: "HaGeZi lists are GPL-3.0. Review their license and redistribution terms at https://github.com/hagezi/dns-blocklists before sharing generated lists."
     fields:
       multi_list:
         name: "Multi Protection"

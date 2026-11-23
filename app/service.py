@@ -1,4 +1,4 @@
-"""Small, independent implementation of the ESP-Hole format 2 contract."""
+"""Build and publish sorted domain hashes for this project's DNS component."""
 import hashlib
 import http.client
 import ipaddress
@@ -63,8 +63,8 @@ def domain_hash(domain):
 def add_lines(hashes, lines, allowed):
     for line in lines:
         for domain in parse_line(line):
-            # Exact exclusions follow the upstream generator; parent entries
-            # can still block a permitted subdomain via firmware suffix lookup.
+            # Exclusions are exact; a blocked parent can still affect a child
+            # when a DNS client performs suffix matching.
             if domain not in allowed:
                 hashes.add(domain_hash(domain))
                 if len(hashes) > MAX_COUNT:
@@ -74,7 +74,7 @@ def add_lines(hashes, lines, allowed):
 def finish_blob(hashes):
     if len(hashes) < MIN_COUNT:
         raise ValueError(f"only {len(hashes)} hashes; minimum is {MIN_COUNT}")
-    canaries = ("esp-hole-selftest-canary.example", "definitely-not-blocked.invalid", "self-test.test")
+    canaries = ("alpha-list-check.invalid", "beta-list-check.invalid", "gamma-list-check.invalid")
     if all(domain_hash(domain) in hashes for domain in canaries):
         raise ValueError("negative lookup self-test failed")
     return b"".join(struct.pack("<Q", x) for x in sorted(hashes))
@@ -191,7 +191,7 @@ class Generator:
                 raise ValueError("invalid artifact size")
             data = (self.directory / (digest + ".bin")).read_bytes()
             values = list(struct.iter_unpack("<Q", data))
-            if (m["format"] != 2 or m["count"] < MIN_COUNT or m["count"] > MAX_COUNT or
+            if (m["format"] != 1 or m["count"] < MIN_COUNT or m["count"] > MAX_COUNT or
                 len(data) != m["count"] * 8 or m["size"] != len(data) or
                 hashlib.sha256(data).hexdigest() != digest or
                 any(a >= b for a, b in zip(values, values[1:]))):
@@ -248,7 +248,7 @@ class Generator:
             parts = urlsplit(base)
             if parts.scheme != "http" or not parts.hostname or parts.username or parts.password or parts.path or parts.query or parts.fragment or len(url) >= 256:
                 raise ValueError("advertised_url must be a short HTTP origin")
-            m = {"format": 2, "version": digest[:24], "url": url, "size": len(blob), "count": len(blob) // 8, "sha256": digest}
+            m = {"format": 1, "version": digest[:24], "url": url, "size": len(blob), "count": len(blob) // 8, "sha256": digest}
             atomic_write(self.directory / (digest + ".bin"), blob)
             atomic_write(self.directory / "manifest.json", json.dumps(m).encode())
             self.manifest = m
