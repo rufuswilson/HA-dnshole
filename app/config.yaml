@@ -1,7 +1,7 @@
 name: ESP-Hole Blocklist Generator
 version: "0.1.0"
 slug: esp_hole_generator
-description: Generate format 2 blocklists for ESP-Hole nodes
+description: Generate domain blocklists for ESP-Hole nodes
 arch:
   - aarch64
   - amd64
