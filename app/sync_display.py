@@ -11,12 +11,28 @@ APP = Path(__file__).resolve().parent
 def build_translations(definition):
     groups, labels = definition["groups"], definition["display"]
     grouped = {item for choices in groups.values() for item in choices}
-    lines = ["configuration:", "  hagezi:", "    name: HaGeZi lists", "    fields:"]
+    lines = ["configuration:", "  advertised_url:", "    name: Advertised URL",
+             "  hagezi:", "    name: HaGeZi lists", "    fields:"]
     for group in groups:
         lines.extend([f"      {group}:", f"        name: {json.dumps(labels[group], ensure_ascii=False)}"])
     for list_id in definition["lists"]:
         if list_id not in grouped:
             lines.extend([f"      {list_id}:", f"        name: {json.dumps(labels[list_id], ensure_ascii=False)}"])
+    lines.extend([
+        "  sources:",
+        "    name: Custom sources",
+        "    fields:",
+        "      url:",
+        "        name: Source URL",
+        "      required:",
+        "        name: Required source",
+        "  allowlist:",
+        "    name: Allowlist",
+        "  refresh_hours:",
+        "    name: Refresh interval (hours)",
+        "  allow_private_sources:",
+        "    name: Allow private network sources",
+    ])
     return "\n".join(lines) + "\n"
 
 

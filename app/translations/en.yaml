@@ -1,4 +1,6 @@
 configuration:
+  advertised_url:
+    name: Advertised URL
   hagezi:
     name: HaGeZi lists
     fields:
@@ -56,3 +58,16 @@ configuration:
         name: "Native Tracker: Xiaomi"
       upstream_blocklist_referral:
         name: "Referral Domains"
+  sources:
+    name: Custom sources
+    fields:
+      url:
+        name: Source URL
+      required:
+        name: Required source
+  allowlist:
+    name: Allowlist
+  refresh_hours:
+    name: Refresh interval (hours)
+  allow_private_sources:
+    name: Allow private network sources

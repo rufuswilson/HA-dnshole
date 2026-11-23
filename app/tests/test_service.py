@@ -63,6 +63,8 @@ class ContractTests(unittest.TestCase):
             translations = (Path(__file__).resolve().parents[1] / "translations" / "en.yaml").read_text()
             self.assertEqual(translations, sync_display.build_translations(HAGEZI))
         self.assertEqual(config, sync_display.update_schema(config, HAGEZI))
+        for label in ("Advertised URL", "Custom sources", "Source URL", "Required source", "Allowlist", "Refresh interval (hours)", "Allow private network sources"):
+            self.assertIn("name: " + label, translations)
 
     def test_hagezi_dropdown_choices(self):
         self.assertEqual(service.configured_sources({"hagezi": {"multi_list": "off", "threat_list": "off", "gambling_list": "off"}}), [])
