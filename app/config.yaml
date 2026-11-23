@@ -19,8 +19,8 @@ ports_description:
 options:
   advertised_url: "http://192.168.1.2:8080"
   hagezi:
-    multi: "off"
-    threat: "off"
+    multi_list: "off"
+    threat_list: "off"
     gambling_list: "off"
     fake: false
     popup_ads: false
@@ -53,8 +53,8 @@ options:
 schema:
   advertised_url: str
   hagezi:
-    multi: "list(off|multi_light|multi_normal|multi_pro|multi_pro_mini|multi_pro_plus|multi_pro_plus_mini|multi_ultimate|multi_ultimate_mini)"
-    threat: "list(off|threat_medium|threat_mini)"
+    multi_list: "list(off|multi_light|multi_normal|multi_pro|multi_pro_mini|multi_pro_plus|multi_pro_plus_mini|multi_ultimate|multi_ultimate_mini)"
+    threat_list: "list(off|threat_medium|threat_mini)"
     gambling_list: "list(off|gambling|gambling_medium|gambling_mini)"
     fake: bool
     popup_ads: bool

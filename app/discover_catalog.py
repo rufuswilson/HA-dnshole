@@ -58,11 +58,11 @@ def main():
     files = json.loads(data)
     if not isinstance(files, list) or not files:
         raise ValueError("invalid upstream catalog")
-    known = {url.rsplit("/", 1)[-1] for url in HAGEZI.values()}
+    known = {url.rsplit("/", 1)[-1] for url in HAGEZI["lists"].values()}
     existing = json.loads((APP / "discovered_hagezi.json").read_text(encoding="utf-8"))
     candidates, review = discover(files, known)
     for key, url in candidates.items():
-        if key in HAGEZI and HAGEZI[key] != url:
+        if key in HAGEZI["lists"] and HAGEZI["lists"][key] != url:
             raise ValueError("catalog key collision: " + key)
     updated = {**existing, **candidates}
     available = {item.get("name") for item in files}

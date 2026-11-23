@@ -2,11 +2,11 @@ configuration:
   hagezi:
     name: HaGeZi lists
     fields:
-      multi:
-        name: Multi protection
+      multi_list:
+        name: Multi Protection
         description: Select one protection tier, or off.
-      threat:
-        name: Threat Intelligence Feed
+      threat_list:
+        name: Threat Intelligence
         description: Select one size, or off.
       gambling_list:
         name: Gambling

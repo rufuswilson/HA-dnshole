@@ -26,7 +26,7 @@ class DiscoveryTests(unittest.TestCase):
         new = discover_catalog.add_options(config, ["upstream_new_list"])
         self.assertIn("    upstream_new_list: false", new)
         self.assertIn("    upstream_new_list: bool", new)
-        self.assertIn('    multi: "off"', new)
+        self.assertIn('    multi_list: "off"', new)
         self.assertEqual(discover_catalog.add_options(new, ["upstream_new_list"]), new)
 
 

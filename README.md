@@ -22,8 +22,8 @@ Alternatively, enable `hagezi` options in the Home Assistant app configuration. 
 
 ```yaml
 hagezi:
-  multi: "multi_pro"
-  threat: "threat_mini"
+  multi_list: "multi_pro"
+  threat_list: "threat_mini"
   gambling_list: "off"
 ```
 

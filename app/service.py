@@ -14,7 +14,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
-from catalog import CATALOGS, GROUPS
+from catalog import CATALOGS
 
 MIN_COUNT = 10000
 MAX_COUNT = 0xE00000 // 8
@@ -90,23 +90,25 @@ def configured_sources(config):
     sources = []
     if any((config.get("blocklist_project") or {}).values()):
         raise ValueError("Block List Project presets are no longer supported; update the source configuration")
-    for provider, catalog in CATALOGS.items():
+    for provider, definition in CATALOGS.items():
+        catalog = definition["lists"]
         selected = config.get(provider, {}) or {}
-        groups = GROUPS.get(provider, {})
+        groups = definition["groups"]
         grouped = {entry for entries in groups.values() for entry in entries}
         unknown = set(selected) - (set(catalog) - grouped) - set(groups)
         if unknown:
             raise ValueError(f"unknown {provider} selection: {', '.join(sorted(unknown))}")
-        chosen = set()
+        chosen = {}
         for group, choices in groups.items():
             value = selected.get(group, "off")
             if value != "off" and value not in choices:
                 raise ValueError(f"invalid {provider} {group} selection: {value}")
             if value != "off":
-                chosen.add(value)
+                chosen[value] = group
         for name, url in catalog.items():
             if name in chosen or (name not in grouped and selected.get(name, False)):
-                sources.append({"name": f"{provider}: {name}", "url": url, "required": True})
+                group_label = f"{definition['display'][chosen[name]]}: " if name in chosen else ""
+                sources.append({"name": f"{provider}: {group_label}{definition['display'][name]}", "url": url, "required": True})
     for index, source in enumerate(config.get("sources", []), 1):
         sources.append({**source, "name": f"custom source {index}"})
     return sources
