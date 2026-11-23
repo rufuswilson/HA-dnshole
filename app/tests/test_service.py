@@ -118,10 +118,14 @@ class ContractTests(unittest.TestCase):
             m = g.manifest
             blob = (Path(tmp) / (m["sha256"] + ".bin")).read_bytes()
             self.assertEqual(hashlib.sha256(blob).hexdigest(), m["sha256"])
-            self.assertEqual(service.Generator(config, tmp).manifest, m)
+            restored = service.Generator(config, tmp)
+            self.assertEqual(restored.manifest, m)
+            self.assertEqual(restored.last_success, g.last_success)
+            self.assertEqual(restored.source_results, g.source_results)
             with patch.object(service, "fetch", side_effect=OSError("failure")):
                 self.assertFalse(g.refresh())
             self.assertEqual(json.loads((Path(tmp) / "manifest.json").read_text()), m)
+            self.assertEqual(service.Generator(config, tmp).last_success, g.last_success)
             (Path(tmp) / (m["sha256"] + ".bin")).write_bytes(blob[:-1])
             self.assertIsNone(service.Generator(config, tmp).manifest)
 
@@ -142,6 +146,22 @@ class ContractTests(unittest.TestCase):
                     blob = response.read()
                 self.assertEqual(len(blob), manifest["size"])
                 self.assertEqual(hashlib.sha256(blob).hexdigest(), manifest["sha256"])
+                admin = service.ThreadingHTTPServer(("127.0.0.1", 0), service.handler(g, True))
+                admin_thread = threading.Thread(target=admin.serve_forever, daemon=True)
+                admin_thread.start()
+                try:
+                    admin_root = f"http://127.0.0.1:{admin.server_port}/ingress/token"
+                    with urlopen(admin_root + "/status") as response:
+                        status = json.load(response)
+                    self.assertEqual(status["manifest"], manifest)
+                    self.assertEqual(status["sources"][0]["count"], 10000)
+                    self.assertIsNotNone(status["last_success"])
+                    with urlopen(admin_root + "/") as response:
+                        self.assertIn(b"Blocklist overview", response.read())
+                finally:
+                    admin.shutdown()
+                    admin.server_close()
+                    admin_thread.join()
             finally:
                 server.shutdown()
                 server.server_close()

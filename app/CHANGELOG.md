@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Added the dashboard's shield icon to the Home Assistant app listing and detail page.
+- Replaced the status page with a responsive dashboard showing publication status, source results, and technical details.
+- Added automatic, light, and dark appearance options and live refresh feedback.
+- Save the last successful refresh time and source results across restarts.
+
 ## 0.3.0
 
 - Added readable names for HaGeZi lists and group choices in the Home Assistant configuration form.

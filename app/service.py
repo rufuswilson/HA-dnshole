@@ -1,11 +1,11 @@
 """Small, independent implementation of the ESP-Hole format 2 contract."""
 import hashlib
-import html
 import http.client
 import ipaddress
 import json
 import os
 from pathlib import Path
+from datetime import datetime, timezone
 import re
 import socket
 import ssl
@@ -172,6 +172,8 @@ class Generator:
         self.lock = threading.Lock()
         self.error = ""
         self.source_status = []
+        self.source_results = []
+        self.last_success = None
         self.manifest = None
         self.restore()
 
@@ -195,6 +197,14 @@ class Generator:
                 any(a >= b for a, b in zip(values, values[1:]))):
                 raise ValueError("invalid artifact")
             self.manifest = m
+            try:
+                saved = json.loads((self.directory / "dashboard.json").read_text(encoding="utf-8"))
+                if saved.get("sha256") == digest and isinstance(saved.get("last_success"), str):
+                    self.last_success = saved["last_success"]
+                    if isinstance(saved.get("sources"), list):
+                        self.source_results = saved["sources"]
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
         except (OSError, ValueError, KeyError, TypeError, struct.error):
             self.error = "No validated artifact available"
 
@@ -205,16 +215,19 @@ class Generator:
             sources = configured_sources(self.config)
             if not sources or len(sources) > 100 or not any(s.get("required") for s in sources):
                 raise ValueError("configure at least one required source")
-            hashes, warnings, statuses = set(), [], []
+            hashes, warnings, statuses, results = set(), [], [], []
             allowed = {normalize(x) for x in self.config.get("allowlist", [])}
             total = 0
             for source in sources:
                 try:
                     fetched = fetch(source["url"], self.config.get("allow_private_sources", False))
                 except Exception as exc:
+                    message = str(exc) or type(exc).__name__
+                    results.append({"name": source["name"], "state": "error" if source.get("required") else "omitted", "detail": message})
+                    self.source_results = list(results)
                     if source.get("required"):
                         self.source_status = statuses
-                        raise ValueError(f"{source['name']} failed: {str(exc) or type(exc).__name__}") from exc
+                        raise ValueError(f"{source['name']} failed: {message}") from exc
                     warnings.append(f"{source['name']} omitted ({type(exc).__name__})")
                     continue
                 total += sum(len(line.encode("utf-8")) + 1 for line in fetched)
@@ -226,6 +239,8 @@ class Generator:
                 except ValueError as exc:
                     raise ValueError(f"{source['name']}: {exc}") from exc
                 statuses.append(f"{source['name']}: {len(hashes) - before} new hashes")
+                results.append({"name": source["name"], "state": "ok", "count": len(hashes) - before})
+                self.source_results = list(results)
             blob = finish_blob(hashes)
             digest = hashlib.sha256(blob).hexdigest()
             base = self.config["advertised_url"].rstrip("/")
@@ -239,6 +254,12 @@ class Generator:
             self.manifest = m
             self.error = "; ".join(warnings)
             self.source_status = statuses
+            self.source_results = results
+            self.last_success = datetime.now(timezone.utc).isoformat()
+            try:
+                atomic_write(self.directory / "dashboard.json", json.dumps({"sha256": digest, "last_success": self.last_success, "sources": results}).encode())
+            except OSError:
+                self.error = "; ".join(filter(None, [self.error, "Could not save dashboard history"]))
             return True
         except Exception as exc:
             self.error = str(exc)
@@ -263,14 +284,11 @@ def handler(generator, admin=False):
         def do_GET(self):
             if admin and self.path.split("?")[0].endswith("/health"):
                 return self.send(200, b"ok", "text/plain")
+            if admin and self.path.split("?")[0].endswith("/status"):
+                status = {"manifest": generator.manifest, "error": generator.error, "refreshing": generator.lock.locked(), "last_success": generator.last_success, "sources": generator.source_results}
+                return self.send(200, json.dumps(status).encode(), "application/json")
             if admin:
-                m = generator.manifest
-                status = json.dumps(m, indent=2) if m else "No validated publication"
-                page = ("<!doctype html><meta name='viewport' content='width=device-width'><title>ESP-Hole</title>"
-                        "<h1>ESP-Hole blocklist</h1><p>" + html.escape(generator.error or "Ready") + "</p><pre>" +
-                        html.escape(status) + "</pre><h2>Sources from last refresh</h2><pre>" +
-                        html.escape("\n".join(generator.source_status)) + "</pre><form method='post' action='refresh'><button>Refresh now</button></form>")
-                return self.send(200, page.encode(), "text/html; charset=utf-8")
+                return self.send(200, Path(__file__).with_name("dashboard.html").read_bytes(), "text/html; charset=utf-8")
             if self.path == "/manifest.json" and generator.manifest:
                 return self.send(200, json.dumps(generator.manifest).encode(), "application/json")
             match = re.fullmatch(r"/blobs/([0-9a-f]{64})\.bin", self.path)
