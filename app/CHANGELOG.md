@@ -1,11 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+- Added readable names for HaGeZi lists and group choices in the Home Assistant configuration form.
+- Generate form labels and group choices from the HaGeZi catalog, including newly discovered lists.
+- Renamed the Multi and Threat configuration keys to `multi_list` and `threat_list`. Group choices now store their displayed names, such as `Pro` and `Mini`, instead of list IDs.
+
 ## 0.2.1
 
 - Removed Block List Project presets; HaGeZi and custom sources remain available.
 - Added scheduled HaGeZi catalog discovery that proposes changes for review before an app release.
-- Replaced the HaGeZi Multi, Threat Intelligence and Gambling switches with separate dropdowns. Each dropdown offers one list variant or Off.
-- Added descriptive labels for the dropdowns in the Home Assistant configuration form.
+- Replaced the HaGeZi Multi, Threat Intelligence and Gambling switches with single-choice controls. Each offers one list variant or Off.
+- Added descriptive labels for the controls in the Home Assistant configuration form.
 
 ## 0.2.0
 

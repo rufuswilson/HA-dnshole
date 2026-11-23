@@ -101,10 +101,11 @@ def configured_sources(config):
         chosen = {}
         for group, choices in groups.items():
             value = selected.get(group, "off")
-            if value != "off" and value not in choices:
+            matches = [choice for choice in choices if definition["display"][choice] == value]
+            if value != "off" and len(matches) != 1:
                 raise ValueError(f"invalid {provider} {group} selection: {value}")
             if value != "off":
-                chosen[value] = group
+                chosen[matches[0]] = group
         for name, url in catalog.items():
             if name in chosen or (name not in grouped and selected.get(name, False)):
                 group_label = f"{definition['display'][chosen[name]]}: " if name in chosen else ""

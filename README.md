@@ -22,12 +22,14 @@ Alternatively, enable `hagezi` options in the Home Assistant app configuration. 
 
 ```yaml
 hagezi:
-  multi_list: "multi_pro"
-  threat_list: "threat_mini"
+  multi_list: "Pro"
+  threat_list: "Mini"
   gambling_list: "off"
 ```
 
-The full configuration form contains additional disabled options. HaGeZi's Multi, Threat Intelligence and Gambling options are separate dropdowns; each permits one variant or `off`. Pro Plus and Ultimate are progressively more restrictive. The Threat Intelligence Feed medium and mini presets can supplement a Multi tier. The full feed currently exceeds the reference node's 14 MiB list slot, so it is not offered as a preset. Content and service lists can intentionally block those services. Consult [HaGeZi](https://github.com/hagezi/dns-blocklists) for descriptions, changes, and terms; presets use its live published lists and are maintained with app releases.
+The full configuration form contains additional disabled options. HaGeZi's Multi, Threat Intelligence and Gambling controls each permit one variant or `off`. Home Assistant may show shorter lists as radio buttons. Pro Plus and Ultimate are progressively more restrictive. The Threat Intelligence Feed medium and mini presets can supplement a Multi tier. The full feed currently exceeds the reference node's 14 MiB list slot, so it is not offered as a preset. Content and service lists can intentionally block those services. Consult [HaGeZi](https://github.com/hagezi/dns-blocklists) for descriptions, changes, and terms; presets use its live published lists and are maintained with app releases.
+
+Home Assistant's app form uses the displayed group choice as its stored value. Labels in `HAGEZI["display"]` therefore form part of the configuration contract and should not be changed without a migration.
 
 The repository's weekly catalog workflow checks HaGeZi for additions and missing files, then proposes changes in a pull request. New compatible-looking standalone lists are added disabled and require review; ambiguous group variants, exception lists, and oversized files are listed in `app/catalog_review.json` for manual classification. Existing entries are never removed automatically. A maintainer reviews and merges the proposal, updates group membership if needed, and bumps the app version and changelog. New choices reach the Home Assistant form through an app update; they do not appear immediately at runtime. The repository must allow GitHub Actions to create pull requests for this workflow to open them.
 

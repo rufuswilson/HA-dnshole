@@ -12,11 +12,12 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import service
 from catalog import CATALOGS, HAGEZI
+import sync_display
 
 
 class ContractTests(unittest.TestCase):
     def test_catalog_sources_are_selected_and_old_config_is_preserved(self):
-        config = {"hagezi": {"multi_list": "multi_pro"},
+        config = {"hagezi": {"multi_list": "Pro"},
                   "sources": [{"url": "https://example.com/custom", "required": False}]}
         sources = service.configured_sources(config)
         self.assertEqual([s["name"] for s in sources], ["hagezi: Multi Protection: Pro", "custom source 1"])
@@ -28,7 +29,7 @@ class ContractTests(unittest.TestCase):
             service.configured_sources({"blocklist_project": {"ads": True}})
 
     def test_selected_catalog_sources_and_failure_retention(self):
-        config = {"advertised_url": "http://192.168.1.2:8080", "hagezi": {"multi_list": "multi_pro", "threat_list": "threat_mini"}}
+        config = {"advertised_url": "http://192.168.1.2:8080", "hagezi": {"multi_list": "Pro", "threat_list": "Mini"}}
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator(config, tmp)
             values = [[f"d{i}.example.com" for i in range(10000)], ["d0.example.com", "extra.example.com"]]
@@ -58,15 +59,16 @@ class ContractTests(unittest.TestCase):
                 self.assertIn("    " + name + ": bool", config)
         for group, choices in HAGEZI["groups"].items():
             self.assertIn('    ' + group + ': "off"', config)
-            self.assertIn('    ' + group + ': "list(off|' + '|'.join(choices) + ')"', config)
+            self.assertIn('    ' + group + ': "list(off|' + '|'.join(HAGEZI["display"][choice] for choice in choices) + ')"', config)
             translations = (Path(__file__).resolve().parents[1] / "translations" / "en.yaml").read_text()
-            self.assertIn("      " + group + ":\n        name: " + HAGEZI["display"][group] + "\n", translations)
+            self.assertEqual(translations, sync_display.build_translations(HAGEZI))
+        self.assertEqual(config, sync_display.update_schema(config, HAGEZI))
 
     def test_hagezi_dropdown_choices(self):
         self.assertEqual(service.configured_sources({"hagezi": {"multi_list": "off", "threat_list": "off", "gambling_list": "off"}}), [])
         for group, choices in HAGEZI["groups"].items():
             for choice in choices:
-                sources = service.configured_sources({"hagezi": {group: choice}})
+                sources = service.configured_sources({"hagezi": {group: HAGEZI["display"][choice]}})
                 self.assertEqual([s["name"] for s in sources], ["hagezi: " + HAGEZI["display"][group] + ": " + HAGEZI["display"][choice]])
             with self.assertRaisesRegex(ValueError, "invalid hagezi"):
                 service.configured_sources({"hagezi": {group: "invalid"}})
@@ -76,7 +78,7 @@ class ContractTests(unittest.TestCase):
     def test_groups_work_for_other_providers(self):
         example = {"lists": {"a": "https://example.com/a", "b": "https://example.com/b"}, "groups": {"choice": ("a", "b")}, "display": {"a": "A", "b": "B", "choice": "Choice"}}
         with patch.dict(service.CATALOGS, {"example": example}):
-            sources = service.configured_sources({"example": {"choice": "b"}})
+            sources = service.configured_sources({"example": {"choice": "B"}})
             self.assertEqual([source["name"] for source in sources], ["example: Choice: B"])
             with self.assertRaisesRegex(ValueError, "invalid example choice"):
                 service.configured_sources({"example": {"choice": "wrong"}})

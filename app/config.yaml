@@ -1,5 +1,5 @@
 name: ESP-Hole Blocklist Generator
-version: "0.2.1"
+version: "0.3.0"
 slug: esp_hole_generator
 description: Generate domain blocklists for ESP-Hole nodes
 arch:
@@ -53,9 +53,9 @@ options:
 schema:
   advertised_url: str
   hagezi:
-    multi_list: "list(off|multi_light|multi_normal|multi_pro|multi_pro_mini|multi_pro_plus|multi_pro_plus_mini|multi_ultimate|multi_ultimate_mini)"
-    threat_list: "list(off|threat_medium|threat_mini)"
-    gambling_list: "list(off|gambling|gambling_medium|gambling_mini)"
+    multi_list: "list(off|Light|Normal|Pro|Pro Mini|Pro++|Pro++ Mini|Ultimate|Ultimate Mini)"
+    threat_list: "list(off|Medium|Mini)"
+    gambling_list: "list(off|Full|Medium|Mini)"
     fake: bool
     popup_ads: bool
     dynamic_dns: bool

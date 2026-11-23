@@ -3,11 +3,56 @@ configuration:
     name: HaGeZi lists
     fields:
       multi_list:
-        name: Multi Protection
-        description: Select one protection tier, or off.
+        name: "Multi Protection"
       threat_list:
-        name: Threat Intelligence
-        description: Select one size, or off.
+        name: "Threat Intelligence"
       gambling_list:
-        name: Gambling
-        description: Select one size, or off.
+        name: "Gambling"
+      fake:
+        name: "Fake Sites"
+      popup_ads:
+        name: "Pop-up Ads"
+      dynamic_dns:
+        name: "Dynamic DNS"
+      badware_hoster:
+        name: "Badware Hoster"
+      doh:
+        name: "DNS over HTTPS"
+      doh_vpn_proxy:
+        name: "DoH, VPN and Proxy Bypass"
+      no_safesearch:
+        name: "No SafeSearch"
+      url_shortener:
+        name: "URL Shorteners"
+      anti_piracy:
+        name: "Anti-Piracy"
+      social:
+        name: "Social Networks"
+      adult:
+        name: "Adult Content"
+      native_amazon:
+        name: "Native Tracker: Amazon"
+      native_apple:
+        name: "Native Tracker: Apple"
+      native_huawei:
+        name: "Native Tracker: Huawei"
+      native_lg:
+        name: "Native Tracker: LG"
+      native_oppo_realme:
+        name: "Native Tracker: Oppo and Realme"
+      native_roku:
+        name: "Native Tracker: Roku"
+      native_samsung:
+        name: "Native Tracker: Samsung"
+      native_tiktok:
+        name: "Native Tracker: TikTok"
+      native_tiktok_extended:
+        name: "Native Tracker: TikTok Extended"
+      native_vivo:
+        name: "Native Tracker: Vivo"
+      native_windows_office:
+        name: "Native Tracker: Windows and Office"
+      native_xiaomi:
+        name: "Native Tracker: Xiaomi"
+      upstream_blocklist_referral:
+        name: "Referral Domains"
