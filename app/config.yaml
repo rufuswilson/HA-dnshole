@@ -1,5 +1,5 @@
 name: ESP-Hole Blocklist Generator
-version: "0.1.0"
+version: "0.2.0"
 slug: esp_hole_generator
 description: Generate domain blocklists for ESP-Hole nodes
 arch:
@@ -18,12 +18,132 @@ ports_description:
   8080/tcp: Unauthenticated blocklist distribution (trusted LAN only)
 options:
   advertised_url: "http://192.168.1.2:8080"
+  blocklist_project:
+    abuse: false
+    ads: false
+    crypto: false
+    drugs: false
+    facebook: false
+    fraud: false
+    gambling: false
+    malware: false
+    phishing: false
+    piracy: false
+    porn: false
+    ransomware: false
+    redirect: false
+    scam: false
+    tiktok: false
+    torrent: false
+    tracking: false
+    twitter: false
+    basic_beta: false
+    smart_tv_beta: false
+    vaping_beta: false
+    whatsapp_beta: false
+  hagezi:
+    multi_light: false
+    multi_normal: false
+    multi_pro: false
+    multi_pro_mini: false
+    multi_pro_plus: false
+    multi_pro_plus_mini: false
+    multi_ultimate: false
+    multi_ultimate_mini: false
+    threat_medium: false
+    threat_mini: false
+    fake: false
+    popup_ads: false
+    dynamic_dns: false
+    badware_hoster: false
+    doh: false
+    doh_vpn_proxy: false
+    no_safesearch: false
+    url_shortener: false
+    anti_piracy: false
+    gambling: false
+    gambling_medium: false
+    gambling_mini: false
+    social: false
+    adult: false
+    native_amazon: false
+    native_apple: false
+    native_huawei: false
+    native_lg: false
+    native_oppo_realme: false
+    native_roku: false
+    native_samsung: false
+    native_tiktok: false
+    native_tiktok_extended: false
+    native_vivo: false
+    native_windows_office: false
+    native_xiaomi: false
   sources: []
   allowlist: []
   refresh_hours: 24
   allow_private_sources: false
 schema:
   advertised_url: str
+  blocklist_project:
+    abuse: bool
+    ads: bool
+    crypto: bool
+    drugs: bool
+    facebook: bool
+    fraud: bool
+    gambling: bool
+    malware: bool
+    phishing: bool
+    piracy: bool
+    porn: bool
+    ransomware: bool
+    redirect: bool
+    scam: bool
+    tiktok: bool
+    torrent: bool
+    tracking: bool
+    twitter: bool
+    basic_beta: bool
+    smart_tv_beta: bool
+    vaping_beta: bool
+    whatsapp_beta: bool
+  hagezi:
+    multi_light: bool
+    multi_normal: bool
+    multi_pro: bool
+    multi_pro_mini: bool
+    multi_pro_plus: bool
+    multi_pro_plus_mini: bool
+    multi_ultimate: bool
+    multi_ultimate_mini: bool
+    threat_medium: bool
+    threat_mini: bool
+    fake: bool
+    popup_ads: bool
+    dynamic_dns: bool
+    badware_hoster: bool
+    doh: bool
+    doh_vpn_proxy: bool
+    no_safesearch: bool
+    url_shortener: bool
+    anti_piracy: bool
+    gambling: bool
+    gambling_medium: bool
+    gambling_mini: bool
+    social: bool
+    adult: bool
+    native_amazon: bool
+    native_apple: bool
+    native_huawei: bool
+    native_lg: bool
+    native_oppo_realme: bool
+    native_roku: bool
+    native_samsung: bool
+    native_tiktok: bool
+    native_tiktok_extended: bool
+    native_vivo: bool
+    native_windows_office: bool
+    native_xiaomi: bool
   sources:
     - url: str
       required: bool

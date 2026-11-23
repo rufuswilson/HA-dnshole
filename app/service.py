@@ -14,10 +14,12 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
+from catalog import CATALOGS
 
 MIN_COUNT = 10000
 MAX_COUNT = 0xE00000 // 8
 MAX_DOWNLOAD = 32 * 1024 * 1024
+MAX_TOTAL_DOWNLOAD = 256 * 1024 * 1024
 DOMAIN = re.compile(r"[a-z0-9_][a-z0-9_-]{0,62}(?:\.[a-z0-9_][a-z0-9_-]{0,62})+\Z", re.ASCII)
 IP_SHAPE = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}\Z")
 IGNORED = set("localhost localhost.localdomain local broadcasthost ip6-localhost ip6-loopback ip6-localnet ip6-mcastprefix ip6-allnodes ip6-allrouters ip6-allhosts 0.0.0.0".split())
@@ -58,9 +60,7 @@ def domain_hash(domain):
     return value
 
 
-def build_blob(lines, allowlist):
-    allowed = {normalize(x) for x in allowlist}
-    hashes = set()
+def add_lines(hashes, lines, allowed):
     for line in lines:
         for domain in parse_line(line):
             # Exact exclusions follow the upstream generator; parent entries
@@ -69,12 +69,36 @@ def build_blob(lines, allowlist):
                 hashes.add(domain_hash(domain))
                 if len(hashes) > MAX_COUNT:
                     raise ValueError("list exceeds node slot capacity")
+
+
+def finish_blob(hashes):
     if len(hashes) < MIN_COUNT:
         raise ValueError(f"only {len(hashes)} hashes; minimum is {MIN_COUNT}")
     canaries = ("esp-hole-selftest-canary.example", "definitely-not-blocked.invalid", "self-test.test")
     if all(domain_hash(domain) in hashes for domain in canaries):
         raise ValueError("negative lookup self-test failed")
     return b"".join(struct.pack("<Q", x) for x in sorted(hashes))
+
+
+def build_blob(lines, allowlist):
+    hashes = set()
+    add_lines(hashes, lines, {normalize(x) for x in allowlist})
+    return finish_blob(hashes)
+
+
+def configured_sources(config):
+    sources = []
+    for provider, catalog in CATALOGS.items():
+        selected = config.get(provider, {}) or {}
+        unknown = set(selected) - set(catalog)
+        if unknown:
+            raise ValueError(f"unknown {provider} selection: {', '.join(sorted(unknown))}")
+        for name, url in catalog.items():
+            if selected.get(name, False):
+                sources.append({"name": f"{provider}: {name}", "url": url, "required": True})
+    for index, source in enumerate(config.get("sources", []), 1):
+        sources.append({**source, "name": f"custom source {index}"})
+    return sources
 
 
 def fetch(url, allow_private):
@@ -133,6 +157,7 @@ class Generator:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.error = ""
+        self.source_status = []
         self.manifest = None
         self.restore()
 
@@ -163,23 +188,31 @@ class Generator:
         if not self.lock.acquire(blocking=False):
             return False
         try:
-            sources = self.config.get("sources", [])
-            if not sources or len(sources) > 16 or not any(s.get("required") for s in sources):
+            sources = configured_sources(self.config)
+            if not sources or len(sources) > 100 or not any(s.get("required") for s in sources):
                 raise ValueError("configure at least one required source")
-            lines, warnings = [], []
+            hashes, warnings, statuses = set(), [], []
+            allowed = {normalize(x) for x in self.config.get("allowlist", [])}
             total = 0
-            for index, source in enumerate(sources, 1):
+            for source in sources:
                 try:
                     fetched = fetch(source["url"], self.config.get("allow_private_sources", False))
-                    total += sum(len(line.encode("utf-8")) + 1 for line in fetched)
-                    if total > 64 * 1024 * 1024:
-                        raise ValueError("combined sources exceed limit")
-                    lines.extend(fetched)
                 except Exception as exc:
                     if source.get("required"):
-                        raise ValueError(f"required source {index} failed: {type(exc).__name__}") from exc
-                    warnings.append(f"optional source {index} omitted ({type(exc).__name__})")
-            blob = build_blob(lines, self.config.get("allowlist", []))
+                        self.source_status = statuses
+                        raise ValueError(f"{source['name']} failed: {str(exc) or type(exc).__name__}") from exc
+                    warnings.append(f"{source['name']} omitted ({type(exc).__name__})")
+                    continue
+                total += sum(len(line.encode("utf-8")) + 1 for line in fetched)
+                if total > MAX_TOTAL_DOWNLOAD:
+                    raise ValueError(f"{source['name']}: combined sources exceed download limit")
+                before = len(hashes)
+                try:
+                    add_lines(hashes, fetched, allowed)
+                except ValueError as exc:
+                    raise ValueError(f"{source['name']}: {exc}") from exc
+                statuses.append(f"{source['name']}: {len(hashes) - before} new hashes")
+            blob = finish_blob(hashes)
             digest = hashlib.sha256(blob).hexdigest()
             base = self.config["advertised_url"].rstrip("/")
             url = base + "/blobs/" + digest + ".bin"
@@ -191,6 +224,7 @@ class Generator:
             atomic_write(self.directory / "manifest.json", json.dumps(m).encode())
             self.manifest = m
             self.error = "; ".join(warnings)
+            self.source_status = statuses
             return True
         except Exception as exc:
             self.error = str(exc)
@@ -220,7 +254,8 @@ def handler(generator, admin=False):
                 status = json.dumps(m, indent=2) if m else "No validated publication"
                 page = ("<!doctype html><meta name='viewport' content='width=device-width'><title>ESP-Hole</title>"
                         "<h1>ESP-Hole blocklist</h1><p>" + html.escape(generator.error or "Ready") + "</p><pre>" +
-                        html.escape(status) + "</pre><form method='post' action='refresh'><button>Refresh now</button></form>")
+                        html.escape(status) + "</pre><h2>Sources from last refresh</h2><pre>" +
+                        html.escape("\n".join(generator.source_status)) + "</pre><form method='post' action='refresh'><button>Refresh now</button></form>")
                 return self.send(200, page.encode(), "text/html; charset=utf-8")
             if self.path == "/manifest.json" and generator.manifest:
                 return self.send(200, json.dumps(generator.manifest).encode(), "application/json")

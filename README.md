@@ -18,11 +18,23 @@ refresh_hours: 24
 allow_private_sources: false
 ```
 
+Alternatively, enable the `blocklist_project` and `hagezi` options in the Home Assistant app configuration. All presets are off by default, including on existing installations; each enabled preset is a required source. Custom sources can be combined with them. For example:
+
+```yaml
+blocklist_project:
+  ads: true
+hagezi:
+  multi_pro: true
+  threat_mini: true
+```
+
+The full configuration form contains additional disabled options. Block List Project's `basic_beta`, `smart_tv_beta`, `vaping_beta`, and `whatsapp_beta` are beta lists. HaGeZi's Multi tiers overlap; choose one tier, with a mini version as an alternative rather than an addition. Pro Plus and Ultimate are progressively more restrictive. The Threat Intelligence Feed medium and mini presets can supplement a Multi tier. The full feed currently exceeds the reference node's 14 MiB list slot, so it is not offered as a preset. Content and service lists can intentionally block those services. Consult the [Block List Project](https://blocklistproject.github.io/Lists/#available-lists) and [HaGeZi](https://github.com/hagezi/dns-blocklists) for descriptions, changes, and terms; presets use their live published lists and are maintained with app releases.
+
 The URL above is illustrative; choose a source whose terms permit your use. The app starts a refresh at startup and at the configured interval; the ingress panel displays the current manifest and last error and offers a manual refresh. Sources can be hosts files, domain lists, or exact `||domain^` rules. Exceptions and more complex adblock rules are ignored. Allowlist entries remove exact domains from generation; because nodes match suffixes, an allowed subdomain is still blocked if its parent is present. Use an independent DNS resolver for Home Assistant so source fetching does not depend on the sinkhole.
 
-The LAN port serves only `/manifest.json` and immutable `/blobs/<sha256>.bin` artifacts. It is unauthenticated HTTP: restrict it to an isolated trusted network with a firewall. Ingress is the administration interface; do not expose its internal port. Configure Supervisor backups to include app data. Source URLs must resolve to public addresses by default; private sources require explicit opt-in. Redirects are rejected. Downloads have a 32 MiB per-source limit and a 64 MiB aggregate limit, with up to 16 sources. Credentials in source URLs are not supported.
+The LAN port serves only `/manifest.json` and immutable `/blobs/<sha256>.bin` artifacts. It is unauthenticated HTTP: restrict it to an isolated trusted network with a firewall. Ingress is the administration interface; do not expose its internal port. Configure Supervisor backups to include app data. Source URLs must resolve to public addresses by default; private sources require explicit opt-in. Redirects are rejected. Downloads have a 32 MiB per-source limit and a 256 MiB aggregate limit, with up to 100 sources. Generation processes one source at a time, but large lists still require substantial memory. The combined deduplicated hashes must fit the node slot. Credentials in source URLs are not supported.
 
-The generator retains the previous manifest if a required source or build fails. Optional source failures are reported in the panel and omitted from that build. It validates the saved artifact on startup and returns 503 for the manifest until one is available. Immutable blobs are retained indefinitely for clients already holding a manifest; monitor disk use and remove old blobs only when no clients can still request them. Changing `advertised_url` takes effect on the next successful refresh.
+The generator retains the previous manifest if a required source or build fails. Optional source failures are reported in the panel and omitted from that build. The panel shows the number of new hashes contributed by each source in the last successful refresh; overlaps and the source order affect those counts. It validates the saved artifact on startup and returns 503 for the manifest until one is available. Immutable blobs are retained indefinitely for clients already holding a manifest; monitor disk use and remove old blobs only when no clients can still request them. Changing `advertised_url` takes effect on the next successful refresh.
 
 ## Development and remaining gates
 
