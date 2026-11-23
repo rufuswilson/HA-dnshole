@@ -1,0 +1,81 @@
+import hashlib
+import json
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.request import urlopen
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import service
+
+
+class ContractTests(unittest.TestCase):
+    def test_pinned_hash_vectors(self):
+        for domain, expected in (("", 0xcbf29ce484222325), ("a", 0xaf63dc4c8601ec8c),
+                                 ("example.com", 0x576846634e2714c6),
+                                 ("ads.example.com", 0xc0933158979aa55e)):
+            self.assertEqual(service.domain_hash(domain), expected)
+
+    def test_parser(self):
+        for line in ("0.0.0.0 ADS.EXAMPLE.COM # comment", "*.ads.example.com.", "||ads.example.com^"):
+            self.assertEqual(service.parse_line(line), ["ads.example.com"])
+        for line in ("@@||ads.example.com^", "||ads.example.com^$third-party", "203.0.113.5", "müller.example.com", "K.example.com"):
+            self.assertEqual(service.parse_line(line), [])
+
+    def test_binary_and_floor(self):
+        with self.assertRaises(ValueError):
+            service.build_blob(["a.example.com"], [])
+        domains = [f"d{i}.example.com" for i in range(10001)]
+        blob = service.build_blob(domains + domains, [domains[0]])
+        values = [item[0] for item in struct.iter_unpack("<Q", blob)]
+        self.assertEqual(len(values), 10000)
+        self.assertEqual(values, sorted(set(values)))
+        self.assertNotIn(service.domain_hash(domains[0]), values)
+        self.assertIn(service.domain_hash(domains[1]), values)
+
+    def test_publish_restart_and_failed_refresh(self):
+        config = {"advertised_url": "http://192.168.1.2:8080", "sources": [{"url": "https://example.com", "required": True}]}
+        lines = [f"d{i}.example.com" for i in range(10000)]
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator(config, tmp)
+            with patch.object(service, "fetch", return_value=lines):
+                self.assertTrue(g.refresh(), g.error)
+            m = g.manifest
+            blob = (Path(tmp) / (m["sha256"] + ".bin")).read_bytes()
+            self.assertEqual(hashlib.sha256(blob).hexdigest(), m["sha256"])
+            self.assertEqual(service.Generator(config, tmp).manifest, m)
+            with patch.object(service, "fetch", side_effect=OSError("failure")):
+                self.assertFalse(g.refresh())
+            self.assertEqual(json.loads((Path(tmp) / "manifest.json").read_text()), m)
+            (Path(tmp) / (m["sha256"] + ".bin")).write_bytes(blob[:-1])
+            self.assertIsNone(service.Generator(config, tmp).manifest)
+
+    def test_distribution_http(self):
+        config = {"advertised_url": "http://127.0.0.1:8080", "sources": [{"url": "http://example.com", "required": True}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator(config, tmp)
+            server = service.ThreadingHTTPServer(("127.0.0.1", 0), service.handler(g))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with patch.object(service, "fetch", return_value=[f"d{i}.example.com" for i in range(10000)]):
+                    self.assertTrue(g.refresh(), g.error)
+                root = f"http://127.0.0.1:{server.server_port}"
+                with urlopen(root + "/manifest.json") as response:
+                    manifest = json.load(response)
+                with urlopen(root + "/blobs/" + manifest["sha256"] + ".bin") as response:
+                    blob = response.read()
+                self.assertEqual(len(blob), manifest["size"])
+                self.assertEqual(hashlib.sha256(blob).hexdigest(), manifest["sha256"])
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+
+
+if __name__ == "__main__":
+    unittest.main()

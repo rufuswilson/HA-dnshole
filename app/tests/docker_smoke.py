@@ -1,0 +1,71 @@
+"""End-to-end image smoke test; requires a running Docker daemon."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+IMAGE = os.environ.get("ESPHOLE_TEST_IMAGE", "esphole-ha-test:local")
+name = "esphole-test-" + uuid.uuid4().hex[:10]
+source, app = name + "-source", name + "-app"
+
+
+def docker(*args, check=True):
+    return subprocess.run(["docker", *args], check=check, text=True, capture_output=True)
+
+
+def wait_for(url, expected=200):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2) as response:
+                if response.status == expected:
+                    return response.read()
+        except (OSError, urllib.error.URLError):
+            time.sleep(0.5)
+    raise RuntimeError("endpoint did not become ready: " + url)
+
+
+def main():
+    # TemporaryDirectory is inside the workspace so Docker Desktop can bind it.
+    with tempfile.TemporaryDirectory(prefix=".docker-smoke-", dir=Path(__file__).resolve().parents[2]) as tmp:
+        root = Path(tmp)
+        (root / "fixture").mkdir()
+        (root / "data").mkdir()
+        (root / "fixture" / "hosts.txt").write_text("".join(f"0.0.0.0 d{i}.example.com\n" for i in range(10000)), encoding="utf-8")
+        config = {"advertised_url": "http://127.0.0.1:8080", "sources": [{"url": f"http://{source}:8000/hosts.txt", "required": True}], "allow_private_sources": True, "refresh_hours": 24, "allowlist": []}
+        (root / "data" / "options.json").write_text(json.dumps(config), encoding="utf-8")
+        try:
+            docker("network", "create", name)
+            docker("run", "-d", "--name", source, "--network", name, "--mount", f"type=bind,src={root / 'fixture'},dst=/fixture,readonly", "--entrypoint", "python", IMAGE, "-m", "http.server", "8000", "--directory", "/fixture")
+            docker("run", "-d", "--name", app, "--network", name, "-p", "127.0.0.1::8080", "-p", "127.0.0.1::8099", "--mount", f"type=bind,src={root / 'data'},dst=/data", IMAGE)
+            ports = {}
+            for port in (8080, 8099):
+                ports[port] = int(docker("port", app, str(port)).stdout.strip().rsplit(":", 1)[1])
+            distribution = f"http://127.0.0.1:{ports[8080]}"
+            admin = f"http://127.0.0.1:{ports[8099]}"
+            manifest = json.loads(wait_for(distribution + "/manifest.json"))
+            blob = wait_for(distribution + "/blobs/" + manifest["sha256"] + ".bin")
+            assert manifest["count"] == 10000 and manifest["size"] == len(blob) == 80000
+            assert hashlib.sha256(blob).hexdigest() == manifest["sha256"]
+            assert b"ESP-Hole blocklist" in wait_for(admin + "/")
+            assert wait_for(admin + "/health") == b"ok"
+            docker("stop", source)
+            docker("restart", app)
+            # Docker can allocate a different host port on restart.
+            distribution = "http://127.0.0.1:" + docker("port", app, "8080").stdout.strip().rsplit(":", 1)[1]
+            restored = json.loads(wait_for(distribution + "/manifest.json"))
+            assert restored == manifest
+            print("PASS: image published 10,000 hashes; LAN endpoints, ingress, and restart with source unavailable")
+        finally:
+            docker("rm", "-f", app, source, check=False)
+            docker("network", "rm", name, check=False)
+
+
+if __name__ == "__main__":
+    main()
