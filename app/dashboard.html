@@ -27,6 +27,10 @@
     .refresh { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:0 17px; border:0; border-radius:11px; background:#16846e; color:white; font-weight:700; white-space:nowrap; }
     .refresh:disabled { opacity:.65; cursor:wait; }
     .refresh svg { width:17px; height:17px; }
+    @keyframes spin { to { transform:rotate(360deg); } }
+    @media (prefers-reduced-motion: no-preference) {
+      .refresh:disabled svg, .status[data-state="loading"] #status-icon { animation:spin 1.2s linear infinite; }
+    }
     .card { background:var(--surface); border:1px solid var(--line); border-radius:18px; box-shadow:var(--shadow); }
     .status { display:flex; gap:16px; padding:22px; align-items:flex-start; }
     .status-icon { flex:none; display:grid; place-items:center; width:42px; height:42px; border-radius:13px; background:var(--accent-soft); color:var(--good); font-size:21px; font-weight:700; }
@@ -73,8 +77,8 @@
     <div><p class="eyebrow">Blocklist generator</p><h1>Blocklist overview</h1><p class="subtitle">A clear view of the list your nodes receive.</p></div>
     <button class="refresh" id="refresh" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 12-2L20 12M4 12l2.5 5a7 7 0 0 0 12-2"/></svg><span id="refresh-label">Refresh now</span></button>
   </section>
-  <section class="card status" id="status-card" aria-live="polite" data-state="loading">
-    <div class="status-icon" id="status-icon" aria-hidden="true">·</div>
+  <section class="card status" id="status-card" aria-live="polite" data-state="initial">
+    <div class="status-icon" aria-hidden="true"><span id="status-icon">·</span></div>
     <div><p class="status-title" id="status-title">Loading status</p><p class="status-description" id="status-description">Checking the latest publication…</p></div>
   </section>
   <section class="card stats" aria-label="Publication summary">
@@ -83,7 +87,7 @@
     <div class="metric"><p class="metric-label">Last successful refresh</p><div class="metric-value time" id="updated">—</div></div>
   </section>
   <section>
-    <div class="section-heading"><h2>Sources</h2><span class="caption">New hashes contributed to the last build</span></div>
+    <div class="section-heading"><h2>Sources</h2><span class="caption">New domains contributed to the last build</span></div>
     <div class="card"><ul class="source-list" id="sources"></ul><p class="empty" id="sources-empty">No source results yet.</p></div>
     <p class="footer">Sources can overlap, so contribution counts depend on their order.</p>
     <p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> · <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p>
@@ -126,7 +130,7 @@
       const dot = document.createElement('span'); dot.className = 'source-dot'; dot.setAttribute('aria-hidden','true');
       const name = document.createElement('span'); name.className = 'source-name'; name.textContent = source.name;
       const detail = document.createElement('span'); detail.className = 'source-detail';
-      detail.textContent = source.state === 'ok' ? Number(source.count).toLocaleString() + ' new hashes' : (source.state === 'omitted' ? 'Omitted: ' : 'Failed: ') + (source.detail || 'Unknown error');
+      detail.textContent = source.state === 'ok' ? Number(source.count).toLocaleString() + ' new domains' : (source.state === 'omitted' ? 'Omitted: ' : 'Failed: ') + (source.detail || 'Unknown error');
       row.append(dot,name,detail); list.append(row);
     }
     updateButton();

@@ -37,7 +37,7 @@ class ContractTests(unittest.TestCase):
                 self.assertTrue(g.refresh(), g.error)
             original = g.manifest
             self.assertEqual(original["count"], 10001)
-            self.assertIn("hagezi: Threat Intelligence: Mini: 1 new hashes", g.source_status)
+            self.assertIn("hagezi: Threat Intelligence: Mini: 1 new domains", g.source_status)
             with patch.object(service, "fetch", side_effect=[values[0], OSError("unavailable")]):
                 self.assertFalse(g.refresh())
             self.assertIn("hagezi: Threat Intelligence: Mini", g.error)
@@ -87,12 +87,6 @@ class ContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid example choice"):
                 service.configured_sources({"example": {"choice": "wrong"}})
 
-    def test_fnv1a_known_answers(self):
-        # FNV-1a 64-bit algorithm: https://www.ietf.org/archive/id/draft-eastlake-fnv-35.html
-        for domain, expected in (("", 0xcbf29ce484222325), ("a", 0xaf63dc4c8601ec8c),
-                                 ("hello", 0xa430d84680aabd0b)):
-            self.assertEqual(service.domain_hash(domain), expected)
-
     def test_parser(self):
         for line in ("0.0.0.0 ADS.EXAMPLE.COM # comment", "*.ads.example.com.", "||ads.example.com^"):
             self.assertEqual(service.parse_line(line), ["ads.example.com"])
@@ -104,11 +98,20 @@ class ContractTests(unittest.TestCase):
             service.build_blob(["a.example.com"], [])
         domains = [f"d{i}.example.com" for i in range(10001)]
         blob = service.build_blob(domains + domains, [domains[0]])
-        values = [item[0] for item in struct.iter_unpack("<Q", blob)]
+        values = list(service.blocklist_format.decode(blob, service.normalize))
         self.assertEqual(len(values), 10000)
-        self.assertEqual(values, sorted(set(values)))
-        self.assertNotIn(service.domain_hash(domains[0]), values)
-        self.assertIn(service.domain_hash(domains[1]), values)
+        self.assertEqual(len(set(values)), len(values))
+        self.assertNotIn(domains[0], values)
+        self.assertIn(domains[1], values)
+
+    def test_format_vector_and_malformed_artifacts(self):
+        fmt = service.blocklist_format
+        blob = fmt.encode({"example.com", "ads.example.com"})
+        self.assertEqual(blob.hex(), "4548503202000000010000000000000013000000000b636f6d2e6578616d706c650b042e616473")
+        self.assertEqual(list(fmt.decode(blob, service.normalize)), ["example.com", "ads.example.com"])
+        for bad in (blob[:-1], blob + b"x", blob[:12] + b"\x01" + blob[13:], blob[:20] + b"\x01" + blob[21:]):
+            with self.assertRaises(ValueError):
+                list(fmt.decode(bad, service.normalize))
 
     def test_publish_restart_and_failed_refresh(self):
         config = {"advertised_url": "http://192.168.1.2:8080", "sources": [{"url": "https://example.com", "required": True}]}
@@ -130,6 +133,23 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(service.Generator(config, tmp).last_success, g.last_success)
             (Path(tmp) / (m["sha256"] + ".bin")).write_bytes(blob[:-1])
             self.assertIsNone(service.Generator(config, tmp).manifest)
+
+    def test_legacy_artifact_is_rejected_until_new_publication(self):
+        config = {"advertised_url": "http://192.168.1.2:8080", "sources": [{"url": "https://example.com", "required": True}]}
+        legacy = b"".join(struct.pack("<Q", i) for i in range(10000))
+        digest = hashlib.sha256(legacy).hexdigest()
+        manifest = {"format": 1, "version": digest[:24], "url": "http://192.168.1.2:8080/blobs/" + digest + ".bin", "size": len(legacy), "count": 10000, "sha256": digest}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / (digest + ".bin")).write_bytes(legacy)
+            (root / "manifest.json").write_text(json.dumps(manifest))
+            g = service.Generator(config, tmp)
+            self.assertIsNone(g.manifest)
+            self.assertEqual((root / (digest + ".bin")).read_bytes(), legacy)
+            with patch.object(service, "fetch", return_value=[f"d{i}.example.com" for i in range(10000)]):
+                self.assertTrue(g.refresh(), g.error)
+            self.assertEqual(g.manifest["format"], 2)
+            self.assertEqual(service.Generator(config, tmp).manifest, g.manifest)
 
     def test_distribution_http(self):
         config = {"advertised_url": "http://127.0.0.1:8080", "sources": [{"url": "http://example.com", "required": True}]}

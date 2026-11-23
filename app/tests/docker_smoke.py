@@ -51,7 +51,7 @@ def main():
             admin = f"http://127.0.0.1:{ports[8099]}"
             manifest = json.loads(wait_for(distribution + "/manifest.json"))
             blob = wait_for(distribution + "/blobs/" + manifest["sha256"] + ".bin")
-            assert manifest["count"] == 10000 and manifest["size"] == len(blob) == 80000
+            assert manifest["format"] == 2 and manifest["count"] == 10000 and manifest["size"] == len(blob)
             assert hashlib.sha256(blob).hexdigest() == manifest["sha256"]
             assert b"ESP-Hole blocklist" in wait_for(admin + "/")
             assert wait_for(admin + "/health") == b"ok"
@@ -61,7 +61,7 @@ def main():
             distribution = "http://127.0.0.1:" + docker("port", app, "8080").stdout.strip().rsplit(":", 1)[1]
             restored = json.loads(wait_for(distribution + "/manifest.json"))
             assert restored == manifest
-            print("PASS: image published 10,000 hashes; LAN endpoints, ingress, and restart with source unavailable")
+            print("PASS: image published 10,000 domains; LAN endpoints, ingress, and restart with source unavailable")
         finally:
             docker("rm", "-f", app, source, check=False)
             docker("network", "rm", name, check=False)

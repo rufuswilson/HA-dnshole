@@ -1,4 +1,4 @@
-"""Build and publish sorted domain hashes for this project's DNS component."""
+"""Build and publish compressed domain names for this project's DNS component."""
 import hashlib
 import http.client
 import ipaddress
@@ -15,6 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from catalog import CATALOGS
+import blocklist_format
 
 MIN_COUNT = 10000
 MAX_COUNT = 0xE00000 // 8
@@ -53,37 +54,27 @@ def parse_line(line):
     return [d for token in tokens if (d := normalize(token))]
 
 
-def domain_hash(domain):
-    value = 14695981039346656037
-    for byte in domain.encode("ascii"):
-        value = ((value ^ byte) * 1099511628211) & 0xffffffffffffffff
-    return value
-
-
-def add_lines(hashes, lines, allowed):
+def add_lines(domains, lines, allowed):
     for line in lines:
         for domain in parse_line(line):
             # Exclusions are exact; a blocked parent can still affect a child
             # when a DNS client performs suffix matching.
             if domain not in allowed:
-                hashes.add(domain_hash(domain))
-                if len(hashes) > MAX_COUNT:
-                    raise ValueError("list exceeds node slot capacity")
+                domains.add(domain)
+                if len(domains) > blocklist_format.MAX_COUNT:
+                    raise ValueError("list exceeds domain count limit")
 
 
-def finish_blob(hashes):
-    if len(hashes) < MIN_COUNT:
-        raise ValueError(f"only {len(hashes)} hashes; minimum is {MIN_COUNT}")
-    canaries = ("alpha-list-check.invalid", "beta-list-check.invalid", "gamma-list-check.invalid")
-    if all(domain_hash(domain) in hashes for domain in canaries):
-        raise ValueError("negative lookup self-test failed")
-    return b"".join(struct.pack("<Q", x) for x in sorted(hashes))
+def finish_blob(domains):
+    if len(domains) < MIN_COUNT:
+        raise ValueError(f"only {len(domains)} domains; minimum is {MIN_COUNT}")
+    return blocklist_format.encode(domains)
 
 
 def build_blob(lines, allowlist):
-    hashes = set()
-    add_lines(hashes, lines, {normalize(x) for x in allowlist})
-    return finish_blob(hashes)
+    domains = set()
+    add_lines(domains, lines, {normalize(x) for x in allowlist})
+    return finish_blob(domains)
 
 
 def configured_sources(config):
@@ -185,17 +176,18 @@ class Generator:
                 raise ValueError("invalid digest")
             if (m["version"] != digest[:24] or not isinstance(m["url"], str) or
                 not m["url"].endswith("/blobs/" + digest + ".bin") or
-                not MIN_COUNT <= m["count"] <= MAX_COUNT or m["size"] != m["count"] * 8):
+                type(m["count"]) is not int or type(m["size"]) is not int or
+                not MIN_COUNT <= m["count"] <= MAX_COUNT or not 0 < m["size"] <= blocklist_format.MAX_BLOB_SIZE):
                 raise ValueError("invalid manifest")
             if (self.directory / (digest + ".bin")).stat().st_size != m["size"]:
                 raise ValueError("invalid artifact size")
             data = (self.directory / (digest + ".bin")).read_bytes()
-            values = list(struct.iter_unpack("<Q", data))
-            if (m["format"] != 1 or m["count"] < MIN_COUNT or m["count"] > MAX_COUNT or
-                len(data) != m["count"] * 8 or m["size"] != len(data) or
-                hashlib.sha256(data).hexdigest() != digest or
-                any(a >= b for a, b in zip(values, values[1:]))):
+            if m["size"] != len(data) or hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError("invalid artifact")
+            if type(m["format"]) is not int or m["format"] != 2:
+                raise ValueError("unsupported format")
+            if sum(1 for _ in blocklist_format.decode(data, normalize)) != m["count"]:
+                raise ValueError("invalid domain count")
             self.manifest = m
             try:
                 saved = json.loads((self.directory / "dashboard.json").read_text(encoding="utf-8"))
@@ -215,7 +207,7 @@ class Generator:
             sources = configured_sources(self.config)
             if not sources or len(sources) > 100 or not any(s.get("required") for s in sources):
                 raise ValueError("configure at least one required source")
-            hashes, warnings, statuses, results = set(), [], [], []
+            domains, warnings, statuses, results = set(), [], [], []
             allowed = {normalize(x) for x in self.config.get("allowlist", [])}
             total = 0
             for source in sources:
@@ -233,22 +225,24 @@ class Generator:
                 total += sum(len(line.encode("utf-8")) + 1 for line in fetched)
                 if total > MAX_TOTAL_DOWNLOAD:
                     raise ValueError(f"{source['name']}: combined sources exceed download limit")
-                before = len(hashes)
+                before = len(domains)
                 try:
-                    add_lines(hashes, fetched, allowed)
+                    add_lines(domains, fetched, allowed)
                 except ValueError as exc:
                     raise ValueError(f"{source['name']}: {exc}") from exc
-                statuses.append(f"{source['name']}: {len(hashes) - before} new hashes")
-                results.append({"name": source["name"], "state": "ok", "count": len(hashes) - before})
+                statuses.append(f"{source['name']}: {len(domains) - before} new domains")
+                results.append({"name": source["name"], "state": "ok", "count": len(domains) - before})
                 self.source_results = list(results)
-            blob = finish_blob(hashes)
+            blob = finish_blob(domains)
+            if sum(1 for _ in blocklist_format.decode(blob, normalize)) != len(domains):
+                raise ValueError("artifact self-test failed")
             digest = hashlib.sha256(blob).hexdigest()
             base = self.config["advertised_url"].rstrip("/")
             url = base + "/blobs/" + digest + ".bin"
             parts = urlsplit(base)
             if parts.scheme != "http" or not parts.hostname or parts.username or parts.password or parts.path or parts.query or parts.fragment or len(url) >= 256:
                 raise ValueError("advertised_url must be a short HTTP origin")
-            m = {"format": 1, "version": digest[:24], "url": url, "size": len(blob), "count": len(blob) // 8, "sha256": digest}
+            m = {"format": 2, "version": digest[:24], "url": url, "size": len(blob), "count": len(domains), "sha256": digest}
             atomic_write(self.directory / (digest + ".bin"), blob)
             atomic_write(self.directory / "manifest.json", json.dumps(m).encode())
             self.manifest = m

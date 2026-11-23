@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- Animate the refresh arrows while a list is being refreshed, respecting reduced-motion preferences.
+
 ## 0.3.2
 
 - Added HaGeZi license information and links to the configuration and dashboard.
