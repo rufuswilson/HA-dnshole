@@ -1,5 +1,5 @@
 name: ESP-Hole Blocklist Generator
-version: "0.2.0"
+version: "0.2.1"
 slug: esp_hole_generator
 description: Generate domain blocklists for ESP-Hole nodes
 arch:
@@ -18,40 +18,10 @@ ports_description:
   8080/tcp: Unauthenticated blocklist distribution (trusted LAN only)
 options:
   advertised_url: "http://192.168.1.2:8080"
-  blocklist_project:
-    abuse: false
-    ads: false
-    crypto: false
-    drugs: false
-    facebook: false
-    fraud: false
-    gambling: false
-    malware: false
-    phishing: false
-    piracy: false
-    porn: false
-    ransomware: false
-    redirect: false
-    scam: false
-    tiktok: false
-    torrent: false
-    tracking: false
-    twitter: false
-    basic_beta: false
-    smart_tv_beta: false
-    vaping_beta: false
-    whatsapp_beta: false
   hagezi:
-    multi_light: false
-    multi_normal: false
-    multi_pro: false
-    multi_pro_mini: false
-    multi_pro_plus: false
-    multi_pro_plus_mini: false
-    multi_ultimate: false
-    multi_ultimate_mini: false
-    threat_medium: false
-    threat_mini: false
+    multi: "off"
+    threat: "off"
+    gambling_list: "off"
     fake: false
     popup_ads: false
     dynamic_dns: false
@@ -61,9 +31,6 @@ options:
     no_safesearch: false
     url_shortener: false
     anti_piracy: false
-    gambling: false
-    gambling_medium: false
-    gambling_mini: false
     social: false
     adult: false
     native_amazon: false
@@ -78,46 +45,17 @@ options:
     native_vivo: false
     native_windows_office: false
     native_xiaomi: false
+    upstream_blocklist_referral: false
   sources: []
   allowlist: []
   refresh_hours: 24
   allow_private_sources: false
 schema:
   advertised_url: str
-  blocklist_project:
-    abuse: bool
-    ads: bool
-    crypto: bool
-    drugs: bool
-    facebook: bool
-    fraud: bool
-    gambling: bool
-    malware: bool
-    phishing: bool
-    piracy: bool
-    porn: bool
-    ransomware: bool
-    redirect: bool
-    scam: bool
-    tiktok: bool
-    torrent: bool
-    tracking: bool
-    twitter: bool
-    basic_beta: bool
-    smart_tv_beta: bool
-    vaping_beta: bool
-    whatsapp_beta: bool
   hagezi:
-    multi_light: bool
-    multi_normal: bool
-    multi_pro: bool
-    multi_pro_mini: bool
-    multi_pro_plus: bool
-    multi_pro_plus_mini: bool
-    multi_ultimate: bool
-    multi_ultimate_mini: bool
-    threat_medium: bool
-    threat_mini: bool
+    multi: "list(off|multi_light|multi_normal|multi_pro|multi_pro_mini|multi_pro_plus|multi_pro_plus_mini|multi_ultimate|multi_ultimate_mini)"
+    threat: "list(off|threat_medium|threat_mini)"
+    gambling_list: "list(off|gambling|gambling_medium|gambling_mini)"
     fake: bool
     popup_ads: bool
     dynamic_dns: bool
@@ -127,9 +65,6 @@ schema:
     no_safesearch: bool
     url_shortener: bool
     anti_piracy: bool
-    gambling: bool
-    gambling_medium: bool
-    gambling_mini: bool
     social: bool
     adult: bool
     native_amazon: bool
@@ -144,6 +79,7 @@ schema:
     native_vivo: bool
     native_windows_office: bool
     native_xiaomi: bool
+    upstream_blocklist_referral: bool
   sources:
     - url: str
       required: bool

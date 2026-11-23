@@ -11,23 +11,24 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import service
-from catalog import CATALOGS
+from catalog import CATALOGS, GROUPS
 
 
 class ContractTests(unittest.TestCase):
     def test_catalog_sources_are_selected_and_old_config_is_preserved(self):
-        config = {"blocklist_project": {"ads": True, "malware": False},
-                  "hagezi": {"multi_pro": True},
+        config = {"hagezi": {"multi": "multi_pro"},
                   "sources": [{"url": "https://example.com/custom", "required": False}]}
         sources = service.configured_sources(config)
-        self.assertEqual([s["name"] for s in sources], ["blocklist_project: ads", "hagezi: multi_pro", "custom source 1"])
-        self.assertTrue(all(s["required"] for s in sources[:2]))
+        self.assertEqual([s["name"] for s in sources], ["hagezi: multi_pro", "custom source 1"])
+        self.assertTrue(sources[0]["required"])
         self.assertEqual(len(service.configured_sources({"sources": config["sources"]})), 1)
         with self.assertRaises(ValueError):
             service.configured_sources({"hagezi": {"unknown": True}})
+        with self.assertRaisesRegex(ValueError, "no longer supported"):
+            service.configured_sources({"blocklist_project": {"ads": True}})
 
     def test_selected_catalog_sources_and_failure_retention(self):
-        config = {"advertised_url": "http://192.168.1.2:8080", "blocklist_project": {"ads": True}, "hagezi": {"multi_pro": True}}
+        config = {"advertised_url": "http://192.168.1.2:8080", "hagezi": {"multi": "multi_pro", "threat": "threat_mini"}}
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator(config, tmp)
             values = [[f"d{i}.example.com" for i in range(10000)], ["d0.example.com", "extra.example.com"]]
@@ -35,20 +36,44 @@ class ContractTests(unittest.TestCase):
                 self.assertTrue(g.refresh(), g.error)
             original = g.manifest
             self.assertEqual(original["count"], 10001)
-            self.assertIn("hagezi: multi_pro: 1 new hashes", g.source_status)
+            self.assertIn("hagezi: threat_mini: 1 new hashes", g.source_status)
             with patch.object(service, "fetch", side_effect=[values[0], OSError("unavailable")]):
                 self.assertFalse(g.refresh())
-            self.assertIn("hagezi: multi_pro", g.error)
+            self.assertIn("hagezi: threat_mini", g.error)
             self.assertEqual(g.manifest, original)
 
     def test_catalog_and_supervisor_schema_match(self):
         # Check every selectable option is declared in both options and schema.
         config = (Path(__file__).resolve().parents[1] / "config.yaml").read_text()
         for provider, entries in CATALOGS.items():
+            grouped = {entry for choices in GROUPS.get(provider, {}).values() for entry in choices}
             self.assertEqual(config.count("  " + provider + ":"), 2)
             for name in entries:
+                if name in grouped:
+                    continue
                 self.assertIn("    " + name + ": false", config)
                 self.assertIn("    " + name + ": bool", config)
+        for group, choices in GROUPS["hagezi"].items():
+            self.assertIn('    ' + group + ': "off"', config)
+            self.assertIn('    ' + group + ': "list(off|' + '|'.join(choices) + ')"', config)
+
+    def test_hagezi_dropdown_choices(self):
+        self.assertEqual(service.configured_sources({"hagezi": {"multi": "off", "threat": "off", "gambling_list": "off"}}), [])
+        for group, choices in GROUPS["hagezi"].items():
+            for choice in choices:
+                sources = service.configured_sources({"hagezi": {group: choice}})
+                self.assertEqual([s["name"] for s in sources], ["hagezi: " + choice])
+            with self.assertRaisesRegex(ValueError, "invalid hagezi"):
+                service.configured_sources({"hagezi": {group: "invalid"}})
+        with self.assertRaisesRegex(ValueError, "unknown hagezi selection"):
+            service.configured_sources({"hagezi": {"multi_pro": True}})
+
+    def test_groups_work_for_other_providers(self):
+        with patch.dict(service.CATALOGS, {"example": {"a": "https://example.com/a", "b": "https://example.com/b"}}), patch.dict(service.GROUPS, {"example": {"choice": ("a", "b")}}):
+            sources = service.configured_sources({"example": {"choice": "b"}})
+            self.assertEqual([source["name"] for source in sources], ["example: b"])
+            with self.assertRaisesRegex(ValueError, "invalid example choice"):
+                service.configured_sources({"example": {"choice": "wrong"}})
 
     def test_pinned_hash_vectors(self):
         for domain, expected in (("", 0xcbf29ce484222325), ("a", 0xaf63dc4c8601ec8c),

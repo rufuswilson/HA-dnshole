@@ -18,17 +18,18 @@ refresh_hours: 24
 allow_private_sources: false
 ```
 
-Alternatively, enable the `blocklist_project` and `hagezi` options in the Home Assistant app configuration. All presets are off by default, including on existing installations; each enabled preset is a required source. Custom sources can be combined with them. For example:
+Alternatively, enable `hagezi` options in the Home Assistant app configuration. All presets are off by default; each enabled preset is a required source. Custom sources can be combined with them. For example:
 
 ```yaml
-blocklist_project:
-  ads: true
 hagezi:
-  multi_pro: true
-  threat_mini: true
+  multi: "multi_pro"
+  threat: "threat_mini"
+  gambling_list: "off"
 ```
 
-The full configuration form contains additional disabled options. Block List Project's `basic_beta`, `smart_tv_beta`, `vaping_beta`, and `whatsapp_beta` are beta lists. HaGeZi's Multi tiers overlap; choose one tier, with a mini version as an alternative rather than an addition. Pro Plus and Ultimate are progressively more restrictive. The Threat Intelligence Feed medium and mini presets can supplement a Multi tier. The full feed currently exceeds the reference node's 14 MiB list slot, so it is not offered as a preset. Content and service lists can intentionally block those services. Consult the [Block List Project](https://blocklistproject.github.io/Lists/#available-lists) and [HaGeZi](https://github.com/hagezi/dns-blocklists) for descriptions, changes, and terms; presets use their live published lists and are maintained with app releases.
+The full configuration form contains additional disabled options. HaGeZi's Multi, Threat Intelligence and Gambling options are separate dropdowns; each permits one variant or `off`. Pro Plus and Ultimate are progressively more restrictive. The Threat Intelligence Feed medium and mini presets can supplement a Multi tier. The full feed currently exceeds the reference node's 14 MiB list slot, so it is not offered as a preset. Content and service lists can intentionally block those services. Consult [HaGeZi](https://github.com/hagezi/dns-blocklists) for descriptions, changes, and terms; presets use its live published lists and are maintained with app releases.
+
+The repository's weekly catalog workflow checks HaGeZi for additions and missing files, then proposes changes in a pull request. New compatible-looking standalone lists are added disabled and require review; ambiguous group variants, exception lists, and oversized files are listed in `app/catalog_review.json` for manual classification. Existing entries are never removed automatically. A maintainer reviews and merges the proposal, updates group membership if needed, and bumps the app version and changelog. New choices reach the Home Assistant form through an app update; they do not appear immediately at runtime. The repository must allow GitHub Actions to create pull requests for this workflow to open them.
 
 The URL above is illustrative; choose a source whose terms permit your use. The app starts a refresh at startup and at the configured interval; the ingress panel displays the current manifest and last error and offers a manual refresh. Sources can be hosts files, domain lists, or exact `||domain^` rules. Exceptions and more complex adblock rules are ignored. Allowlist entries remove exact domains from generation; because nodes match suffixes, an allowed subdomain is still blocked if its parent is present. Use an independent DNS resolver for Home Assistant so source fetching does not depend on the sinkhole.
 
