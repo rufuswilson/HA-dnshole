@@ -58,6 +58,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Required('host'): upstream,
             cv.Required('node'): node_name,
             cv.Optional('port', default=8080): cv.port,
+            cv.Optional('refresh_port', default=5354): cv.int_range(min=1024, max=65535),
         }),
         cv.GenerateID('seed_id'): cv.declare_id(cg.uint8),
     }).extend(cv.COMPONENT_SCHEMA),
@@ -84,6 +85,7 @@ async def to_code(config):
     if 'reporting' in config:
         report = config['reporting']
         cg.add(var.set_reporting(report['host'], report['port'], report['node']))
+        cg.add(var.set_report_listen_port(report['refresh_port']))
     if 'test_domains' in config:
         seed = encode_seed(config['test_domains'])
         data = cg.progmem_array(config['seed_id'], list(seed))

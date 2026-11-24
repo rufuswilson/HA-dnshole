@@ -6,6 +6,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "lwip/sockets.h"
+#include <atomic>
 
 namespace esphome { namespace esp_hole {
 class PartitionReader : public Reader {
@@ -28,6 +29,7 @@ class EspHole : public Component {
   void set_port(uint16_t port) { port_ = port; }
   void set_seed(const uint8_t *data, size_t size) { seed_ = data; seed_size_ = size; }
   void set_reporting(uint32_t host, uint16_t port, const char *name);
+  void set_report_listen_port(uint16_t port) { report_listen_port_ = port; }
   void set_update_url(const char *url) { update_url_ = url; }
   void setup() override;
   void dump_config() override;
@@ -39,6 +41,7 @@ class EspHole : public Component {
   void update_loop();
   bool update_once();
   bool load_active();
+  bool hash_slot(int slot, uint8_t *digest);
   void run();
   void report_loop();
   bool send_report();
@@ -49,6 +52,8 @@ class EspHole : public Component {
   SemaphoreHandle_t list_mutex_{nullptr};
   int active_{-1};
   bool serving_{false};
+  bool digest_known_{false};
+  uint8_t active_digest_[32]{};
   const char *update_url_{nullptr};
   uint32_t upstream_[4]{};
   size_t upstream_count_{0};
@@ -57,6 +62,13 @@ class EspHole : public Component {
   size_t seed_size_{0};
   uint32_t report_host_{0};
   uint16_t report_port_{8080};
+  uint16_t report_listen_port_{5354};
+  bool report_listening_{false};
+  std::atomic<bool> update_requested_{false};
+  // 0 = idle, 1 = updating, 2 = last update failed.
+  std::atomic<uint8_t> update_state_{0};
+  std::atomic<bool> report_requested_{false};
+  char report_token_[33]{};
   char report_name_[33]{};
   // One query and one response, including a byte to detect oversize datagrams.
   uint8_t query_[513]{};

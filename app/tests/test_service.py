@@ -83,6 +83,100 @@ class ContractTests(unittest.TestCase):
             finally:
                 server.shutdown(); server.server_close(); thread.join()
 
+    def test_device_list_version_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            current, old = "ab" * 32, "cd" * 32
+            g.manifest = {"size": 100, "sha256": current}
+            for name, digest in (("current", current), ("old", old), ("stale", current), ("none", None)):
+                g.record_node({"node": name, "partitions": [], "list_sha256": digest})
+            g.record_node({"node": "legacy", "partitions": []})
+            g.record_node({"node": "busy", "partitions": [], "list_sha256": current, "update_state": "updating"})
+            g.nodes["stale"]["received"] -= 901
+            nodes = {node["node"]: node for node in g.node_status()}
+            self.assertEqual(nodes["current"]["list_status"], "current")
+            self.assertEqual(nodes["current"]["list_version"], current[:24])
+            self.assertEqual(nodes["old"]["list_status"], "obsolete")
+            self.assertEqual(nodes["busy"]["update_state"], "updating")
+            for name in ("none", "stale", "legacy"):
+                self.assertEqual(nodes[name]["list_status"], "unknown")
+            g.manifest = None
+            self.assertEqual(next(n for n in g.node_status() if n["node"] == "current")["list_status"], "unknown")
+            with self.assertRaises(ValueError):
+                g.record_node({"node": "bad", "partitions": [], "update_state": "working"})
+            for invalid in ("x" * 64, "A" * 64, "aa", 42):
+                with self.assertRaises(ValueError):
+                    g.record_node({"node": "bad", "partitions": [], "list_sha256": invalid})
+
+    def test_on_demand_device_requests(self):
+        with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.settimeout(2)
+            token = "ab" * 16
+            report = {"node": "new", "partitions": [], "refresh_port": listener.getsockname()[1],
+                      "refresh_token": token, "can_update": True}
+            g = service.Generator({}, tmp)
+            g.record_node(report, "127.0.0.1")
+            g.record_node({"node": "old", "partitions": []}, "127.0.0.1")
+            self.assertEqual(g.request_node_reports(), {"requested": 1, "failed": 0, "unsupported": 1})
+            self.assertEqual(listener.recv(100), ("ESPHOLE_REPORT_V1 " + token).encode())
+            self.assertEqual(g.request_node_reports(update=True), {"requested": 1, "failed": 0, "unsupported": 1})
+            self.assertEqual(listener.recv(100), ("ESPHOLE_UPDATE_V1 " + token).encode())
+            g.record_node({**report, "node": "other", "refresh_port": 43210, "refresh_token": "cd" * 16}, "127.0.0.1")
+            with patch.object(service.socket, "socket") as socket_factory:
+                sock = socket_factory.return_value.__enter__.return_value
+                self.assertEqual(g.request_node_reports(update=True, node_name="new"),
+                                 {"requested": 1, "failed": 0, "unsupported": 0})
+                sock.sendto.assert_called_once_with(("ESPHOLE_UPDATE_V1 " + token).encode(),
+                                                    ("127.0.0.1", listener.getsockname()[1]))
+            node = next(n for n in g.node_status() if n["node"] == "new")
+            self.assertTrue(node["can_refresh"])
+            self.assertTrue(node["can_update"])
+            self.assertNotIn("refresh_endpoint", node)
+            self.assertNotIn(token, json.dumps(node))
+            for bad in ({**report, "refresh_token": "bad"}, {**report, "refresh_port": 53},
+                        {**report, "can_update": "true"}):
+                with self.assertRaises(ValueError):
+                    g.record_node(bad, "127.0.0.1")
+
+    def test_device_requests_through_admin_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.settimeout(2)
+            g = service.Generator({}, tmp)
+            server = service.ThreadingHTTPServer(("127.0.0.1", 0), service.handler(g))
+            admin = service.ThreadingHTTPServer(("127.0.0.1", 0), service.handler(g, True))
+            threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in (server, admin)]
+            for thread in threads:
+                thread.start()
+            try:
+                token = "01" * 16
+                report = {"node": "node", "partitions": [], "refresh_port": listener.getsockname()[1],
+                          "refresh_token": token, "can_update": True}
+                report_url = f"http://127.0.0.1:{server.server_port}/node-report"
+                with urlopen(Request(report_url, data=json.dumps(report).encode(), method="POST")) as response:
+                    self.assertEqual(response.status, 204)
+                base = f"http://127.0.0.1:{admin.server_port}/ingress/token/"
+                with urlopen(Request(base + "update-devices", data=b"", method="POST")) as response:
+                    self.assertEqual(json.load(response)["requested"], 1)
+                self.assertEqual(listener.recv(100), ("ESPHOLE_UPDATE_V1 " + token).encode())
+                with urlopen(Request(base + "update-device", data=json.dumps({"node": "node"}).encode(), method="POST")) as response:
+                    self.assertEqual(json.load(response)["requested"], 1)
+                self.assertEqual(listener.recv(100), ("ESPHOLE_UPDATE_V1 " + token).encode())
+                with self.assertRaises(HTTPError) as missing:
+                    urlopen(Request(base + "update-device", data=b'{"node":"missing"}', method="POST"))
+                self.assertEqual(missing.exception.code, 409)
+                with self.assertRaises(HTTPError) as invalid:
+                    urlopen(Request(base + "update-device", data=b'{"node":"../bad"}', method="POST"))
+                self.assertEqual(invalid.exception.code, 400)
+                with urlopen(base + "status") as response:
+                    self.assertNotIn(token, response.read().decode())
+            finally:
+                for s in (server, admin):
+                    s.shutdown(); s.server_close()
+                for thread in threads:
+                    thread.join()
+
     def test_old_firmware_reports_are_accepted_and_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator({}, tmp)

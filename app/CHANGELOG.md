@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.9
+
+- Show device update request progress, reported results, and a message when no new report arrives.
+
+- Show each device in a separate card, with storage and clickable update-status icons in the upper-right corner.
+- Add dashboard buttons to request fresh device reports and trigger a check for the currently published list on compatible devices.
+- Show each device's active list version and whether it matches the published list.
+
 ## 0.3.8
 
 - Fix ESPHome ESP-IDF builds by including the updater's HTTP client and JSON dependencies.

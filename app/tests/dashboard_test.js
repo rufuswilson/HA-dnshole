@@ -1,0 +1,92 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+class Element {
+  constructor() { this.dataset = {}; this.listeners = {}; this.textContent = ''; this.disabled = false; this.children = []; this.attributes = {}; }
+  addEventListener(type, callback) { this.listeners[type] = callback; }
+  querySelectorAll() { return []; }
+  replaceChildren() { this.children = []; }
+  append(...children) { this.children.push(...children); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+}
+const elements = new Map();
+const document = {
+  documentElement: {dataset: {}},
+  getElementById(id) { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
+  createElement() { return new Element(); },
+};
+const data = {manifest: null, refreshing: false, sources: [], nodes: []};
+const requests = [];
+let fail = false;
+const context = {
+  document, location: {pathname: '/ingress/token/'}, localStorage: {getItem() {}, setItem() {}},
+  fetch: async (url, options) => { requests.push({url, options}); return {ok: !fail, json: async () => options.method === 'POST' ? {requested: 1, unsupported: 1, failed: 0} : data}; },
+  setTimeout() { return 1; }, clearTimeout() {}, console,
+};
+const html = fs.readFileSync(path.join(__dirname, '..', 'dashboard.html'), 'utf8');
+const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+vm.runInNewContext(script, context);
+(async () => {
+  await new Promise(setImmediate); // Let the initial status request complete.
+  assert.equal(requests.length, 1);
+  const button = elements.get('refresh-devices');
+  await button.listeners.click();
+  assert.equal(requests.length, 3);
+  assert.equal(requests[1].url, '/ingress/token/refresh-devices');
+  assert.equal(requests[1].options.method, 'POST');
+  assert.equal(requests[2].url, '/ingress/token/status');
+  assert.equal(elements.get('device-refresh-status').textContent, 'Requested a report from 1 device(s); 1 do not support this request.');
+  assert.equal(button.disabled, false);
+  await elements.get('update-devices').listeners.click();
+  assert.equal(requests[3].url, '/ingress/token/update-devices');
+  assert.equal(elements.get('device-refresh-status').textContent, 'Requested a list check from 1 device(s); 1 do not support this request.');
+  data.manifest = {count: 1, size: 100, version: 'abc', sha256: 'a'.repeat(64), url: 'http://example/list'};
+  data.nodes = [
+    {node: 'up-to-date', partitions: [{name: 'esphole_a', size: 1024, offset: 4096}], list_version: 'a'.repeat(24), list_status: 'current', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
+    {node: 'old', partitions: [], list_version: 'b'.repeat(24), list_status: 'obsolete', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
+    {node: 'unknown', partitions: [], list_version: null, list_status: 'unknown', last_seen: '2026-01-01T00:00:00Z'},
+  ];
+  await button.listeners.click();
+  const rows = elements.get('nodes').children;
+  const indicators = row => row.children[0].children[1].children;
+  const versionBadge = row => indicators(row)[1];
+  assert.equal(rows[0].className, 'card device-card');
+  assert.equal(rows[0].children[0].children[0].textContent, 'up-to-date');
+  assert.equal(rows[0].children[1].children[0].textContent, 'Partition table');
+  assert.match(rows[0].children[2].textContent, /^Last seen /);
+  assert.equal(indicators(rows[0]).length, 2);
+  assert.match(indicators(rows[0])[0].title, /^Storage:/);
+  assert.equal(indicators(rows[0])[0].children[0].textContent, '?');
+  assert.equal(versionBadge(rows[0]).dataset.state, 'fit');
+  assert.match(versionBadge(rows[0]).title, /up to date/);
+  assert.match(versionBadge(rows[0]).title, /Click to check for the published list and download it if different/);
+  assert.equal(versionBadge(rows[1]).dataset.state, 'too-large');
+  assert.match(versionBadge(rows[1]).children[0].innerHTML, /M6 6l12 12M18 6 6 18/);
+  assert.match(versionBadge(rows[1]).title, /obsolete/);
+  assert.equal(versionBadge(rows[2]).dataset.state, 'unknown');
+  assert.equal(versionBadge(rows[2]).disabled, true);
+  await versionBadge(rows[1]).listeners.click();
+  const targeted = requests.find(request => request.url.endsWith('/update-device'));
+  assert.equal(targeted.options.method, 'POST');
+  assert.equal(JSON.parse(targeted.options.body).node, 'old');
+  assert.match(elements.get('device-refresh-status').textContent, /List check requested from old/);
+  data.nodes[1].update_state = 'updating';
+  data.nodes[1].last_seen = '2026-01-01T00:01:00Z';
+  await button.listeners.click();
+  assert.equal(elements.get('device-refresh-status').textContent, 'old is checking the list.');
+  const busyIcon = versionBadge(elements.get('nodes').children[1]);
+  assert.equal(busyIcon.dataset.state, 'updating');
+  assert.equal(busyIcon.disabled, true);
+  data.nodes[1].update_state = 'idle';
+  data.nodes[1].list_status = 'current';
+  data.nodes[1].last_seen = '2026-01-01T00:02:00Z';
+  await button.listeners.click();
+  assert.equal(elements.get('device-refresh-status').textContent, 'old reported: the list is up to date.');
+  fail = true;
+  await button.listeners.click();
+  assert.equal(elements.get('device-refresh-status').textContent, 'Could not send device requests.');
+  assert.equal(button.disabled, false);
+  console.log('Dashboard device refresh checks passed');
+})().catch(error => { console.error(error); process.exitCode = 1; });

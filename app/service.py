@@ -170,10 +170,30 @@ class Generator:
         self.nodes_lock = threading.Lock()
         self.restore()
 
-    def record_node(self, report):
-        if not isinstance(report, dict) or not {"node", "partitions"} <= set(report) or set(report) - {"node", "partitions", "firmware"}:
+    def record_node(self, report, peer=None):
+        if not isinstance(report, dict) or not {"node", "partitions"} <= set(report) or set(report) - {"node", "partitions", "firmware", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state"}:
             raise ValueError("invalid node report")
         node, partitions = report["node"], report["partitions"]
+        update_state = report.get("update_state")
+        if update_state is not None and update_state not in ("idle", "updating", "error"):
+            raise ValueError("invalid update state")
+        digest = report.get("list_sha256")
+        if digest is not None and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise ValueError("invalid list digest")
+        refresh_port, refresh_token = report.get("refresh_port"), report.get("refresh_token")
+        if "can_update" in report and (type(report["can_update"]) is not bool or refresh_port is None):
+            raise ValueError("invalid update capability")
+        if (refresh_port is None) != (refresh_token is None):
+            raise ValueError("incomplete refresh endpoint")
+        if refresh_port is not None and (type(refresh_port) is not int or not 1024 <= refresh_port <= 65535 or
+                                         not isinstance(refresh_token, str) or not re.fullmatch(r"[0-9a-f]{32}", refresh_token)):
+            raise ValueError("invalid refresh endpoint")
+        try:
+            address = ipaddress.ip_address(peer) if peer else None
+            if address is not None and (address.version != 4 or address.is_multicast or address.is_unspecified):
+                address = None
+        except ValueError:
+            address = None
         if not isinstance(node, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", node):
             raise ValueError("invalid node name")
         if not isinstance(partitions, list) or len(partitions) > 32:
@@ -198,20 +218,54 @@ class Generator:
                 raise ValueError("node report limit reached")
             self.nodes[node] = {"node": node, "partitions": clean,
                                 "last_seen": datetime.now(timezone.utc).isoformat(),
-                                "received": time.monotonic()}
+                                "received": time.monotonic(),
+                                "refresh_endpoint": (str(address), refresh_port, refresh_token) if address and refresh_port else None,
+                                "update_supported": bool(report.get("can_update", False)),
+                                "list_sha256": digest, "update_state": update_state}
 
     def node_status(self):
         now = time.monotonic()
-        size = self.manifest["size"] if self.manifest else None
+        manifest = self.manifest
+        size = manifest["size"] if manifest else None
+        published = manifest.get("sha256") if manifest else None
         with self.nodes_lock:
             nodes = [dict(node) for node in self.nodes.values()]
         for node in nodes:
             node["stale"] = now - node.pop("received") > 900
+            if node["stale"]:
+                node["update_state"] = None
+            digest = node.get("list_sha256")
+            node["list_status"] = ("unknown" if node["stale"] or not digest or not published
+                                   else "current" if digest == published else "obsolete")
+            node["list_version"] = digest[:24] if digest else None
+            node["can_refresh"] = bool(node.pop("refresh_endpoint"))
+            update_supported = node.pop("update_supported")
+            node["can_update"] = node["can_refresh"] and update_supported
             slots = [p["size"] for p in node["partitions"] if p["name"].startswith("esphole") and p["type"] == 1]
             node["capacity"] = min(slots) if 1 <= len(slots) <= 2 else None
             node["fits"] = (size <= min(node["capacity"], blocklist_format.MAX_BLOB_SIZE) if size is not None and node["capacity"] is not None
                             and not node["stale"] else None)
         return sorted(nodes, key=lambda node: node["node"])
+
+    def request_node_reports(self, update=False, node_name=None):
+        with self.nodes_lock:
+            nodes = [node for name, node in self.nodes.items() if node_name is None or name == node_name]
+            endpoints = [node.get("refresh_endpoint") if not update or node.get("update_supported") else None for node in nodes]
+            total = len(endpoints)
+        endpoints = [endpoint for endpoint in endpoints if endpoint]
+        sent = failed = 0
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.settimeout(1)
+                for address, port, token in endpoints:
+                    try:
+                        sock.sendto((("ESPHOLE_UPDATE_V1 " if update else "ESPHOLE_REPORT_V1 ") + token).encode("ascii"), (address, port))
+                        sent += 1
+                    except OSError:
+                        failed += 1
+        except OSError:
+            failed += len(endpoints) - sent - failed
+        return {"requested": sent, "failed": failed, "unsupported": total - len(endpoints)}
 
     def restore(self):
         try:
@@ -350,10 +404,35 @@ def handler(generator, admin=False):
                     body = self.rfile.read(int(raw_length))
                     if len(body) != int(raw_length):
                         raise ValueError("incomplete report")
-                    generator.record_node(json.loads(body))
+                    generator.record_node(json.loads(body), self.client_address[0])
                 except (ValueError, UnicodeError, OSError, RecursionError):
                     return self.send(400, b"Invalid report", "text/plain")
                 return self.send(204, b"", "text/plain")
+            if admin and self.path.split("?")[0].endswith("/update-device"):
+                try:
+                    raw_length = self.headers.get("Content-Length", "")
+                    if (self.headers.get("Transfer-Encoding") is not None or not raw_length.isascii() or
+                            not raw_length.isdecimal() or not 1 <= int(raw_length) <= 128):
+                        raise ValueError("invalid request length")
+                    self.connection.settimeout(3)
+                    body = self.rfile.read(int(raw_length))
+                    if len(body) != int(raw_length):
+                        raise ValueError("incomplete request")
+                    request = json.loads(body)
+                    if (not isinstance(request, dict) or set(request) != {"node"} or
+                            not isinstance(request["node"], str) or
+                            not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", request["node"])):
+                        raise ValueError("invalid node")
+                except (ValueError, UnicodeError, OSError, RecursionError):
+                    return self.send(400, b"Invalid request", "text/plain")
+                result = generator.request_node_reports(update=True, node_name=request["node"])
+                return self.send(200 if result["requested"] else 409, json.dumps(result).encode(), "application/json")
+            if admin and self.path.split("?")[0].endswith("/update-devices"):
+                result = generator.request_node_reports(update=True)
+                return self.send(200, json.dumps(result).encode(), "application/json")
+            if admin and self.path.split("?")[0].endswith("/refresh-devices"):
+                result = generator.request_node_reports()
+                return self.send(200, json.dumps(result).encode(), "application/json")
             if admin and self.path.split("?")[0].endswith("/refresh"):
                 threading.Thread(target=generator.refresh, daemon=True).start()
                 self.send_response(303)

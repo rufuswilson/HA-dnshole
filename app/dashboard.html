@@ -45,6 +45,30 @@
     .metric-value { font-weight:750; font-size:23px; line-height:1.25; letter-spacing:-.035em; overflow-wrap:anywhere; }
     .metric-value.time { font-size:15px; letter-spacing:0; padding-top:5px; }
     .section-heading { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin:0 0 12px; }
+    .device-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px 12px; }
+    .device-refresh:disabled { opacity:.65; cursor:wait; }
+    .device-list { display:grid; gap:12px; list-style:none; padding:0; margin:0; }
+    .device-card { padding:18px 20px; min-width:0; }
+    .device-header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+    .device-name { font-weight:750; overflow-wrap:anywhere; min-width:0; padding-top:7px; }
+    .device-indicators { display:flex; gap:6px; flex:none; align-items:center; }
+    .indicator { display:grid; place-items:center; width:36px; height:36px; padding:0; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--unknown); }
+    .indicator[data-state="fit"] { color:var(--good); }
+    .indicator[data-state="warning"] { color:var(--warn); }
+    .indicator[data-state="too-large"] { color:var(--bad); }
+    .indicator[data-state="updating"] { color:var(--accent); }
+    .indicator svg { width:19px; height:19px; }
+    .indicator-symbol { display:grid; place-items:center; width:20px; height:20px; font-size:20px; font-weight:700; line-height:1; }
+    .indicator-symbol svg { width:20px; height:20px; display:block; }
+    .storage-icon { position:relative; }
+    .storage-badge { position:absolute; right:-3px; bottom:-3px; display:grid; place-items:center; width:15px; height:15px; border-radius:50%; background:var(--surface); font-size:12px; font-weight:800; line-height:1; }
+    button.indicator:disabled { cursor:default; opacity:.65; }
+    .indicator:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+    @media (prefers-reduced-motion: no-preference) { .indicator[data-state="updating"] .indicator-symbol { animation:spin 1.2s linear infinite; } }
+    .device-card details { margin:10px 0 0; padding:0; color:var(--muted); font-size:13px; }
+    .device-card summary { padding:0; font-weight:500; }
+    .device-card details ul { margin:8px 0 0; padding-left:20px; overflow-wrap:anywhere; }
+    .device-last-seen { color:var(--muted); font-size:12px; margin:10px 0 0; }
     h2 { font-size:17px; letter-spacing:-.02em; margin:0; }
     .caption { color:var(--muted); font-size:12px; }
     .source-list { list-style:none; margin:0; padding:0; }
@@ -55,18 +79,9 @@
     .source[data-state="omitted"] .source-dot { background:var(--warn); }
     .source-name { font-weight:650; overflow-wrap:anywhere; }
     .source-detail { margin-left:auto; color:var(--muted); font-size:13px; text-align:right; overflow-wrap:anywhere; }
-    .fit-status { display:inline-flex; align-items:center; gap:5px; font-weight:650; }
-    .fit-status[data-state="fit"] { color:var(--good); }
-    .fit-status[data-state="warning"] { color:var(--warn); }
-    .fit-status[data-state="too-large"] { color:var(--bad); }
-    .fit-status[data-state="unknown"] { color:var(--unknown); }
-    .fit-icon { font-size:16px; line-height:1; }
     .empty { color:var(--muted); padding:24px 20px; margin:0; }
     details { margin-top:22px; padding:0 20px; }
     summary { padding:17px 0; cursor:pointer; font-weight:700; }
-    .source-name details { margin:2px 0 0; padding:0; color:var(--muted); font-size:12px; font-weight:400; }
-    .source-name summary { padding:0; font-weight:400; }
-    .source-name details ul { padding-left:20px; }
     dl { display:grid; grid-template-columns:130px 1fr; gap:12px 20px; margin:0; padding:0 0 20px; font-size:13px; }
     dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; font-family:ui-monospace,Consolas,monospace; }
     .footer { color:var(--muted); font-size:12px; margin-top:22px; }
@@ -96,12 +111,12 @@
     <div class="metric"><p class="metric-label">Last successful refresh</p><div class="metric-value time" id="updated">&#8212;</div></div>
   </section>
   <section>
-    <div class="section-heading"><h2>Devices</h2><span class="caption">Capacity for the current artifact</span></div>
-    <div class="card"><ul class="source-list" id="nodes"></ul><p class="empty" id="nodes-empty">No device reports received yet.</p></div>
-    <p class="footer">Capacity reports can become stale. Size fit does not guarantee an update: nodes must verify capacity and artifact integrity themselves.</p>
+    <div class="section-heading"><h2>Devices</h2><div class="device-actions"><button class="theme device-refresh" id="refresh-devices" type="button">Refresh device list</button><button class="theme device-refresh" id="update-devices" type="button">Update all</button></div></div>
+    <ul class="device-list" id="nodes"></ul><p class="card empty" id="nodes-empty">No device reports received yet.</p>
+    <p class="footer">Devices send reports periodically. Refresh asks compatible devices to report now; updating asks them to check the published list. Requests do not guarantee a response. Reports can become stale. Size fit does not guarantee an update: nodes must verify capacity and artifact integrity themselves.</p><p class="caption" id="device-refresh-status" role="status" aria-live="polite"></p>
   </section>
   <section>
-    <div class="section-heading"><h2>Sources</h2><span class="caption">New domains contributed to the last build</span></div>
+    <div class="section-heading"><h2>Sources</h2></div>
     <div class="card"><ul class="source-list" id="sources"></ul><p class="empty" id="sources-empty">No source results yet.</p></div>
     <p class="footer">Sources can overlap, so contribution counts depend on their order.</p>
     <p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> &#183; <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p>
@@ -116,6 +131,7 @@
   let running = false;
   let sending = false;
   let timer;
+  let pollInFlight = null;
   const theme = $('theme');
   let choice = 'auto';
   try { const saved = localStorage.getItem('esphole-theme'); if (['auto','light','dark'].includes(saved)) choice = saved; } catch (_) {}
@@ -123,12 +139,30 @@
   theme.addEventListener('click', () => { choice = {auto:'light',light:'dark',dark:'auto'}[choice]; applyTheme(); });
   applyTheme();
   function updateButton() { $('refresh').disabled = running || sending; $('refresh-label').textContent = running || sending ? 'Refreshing\u2026' : 'Refresh now'; }
-  function makeFitStatus(state, text) {
-    const status = document.createElement('span'); status.className = 'fit-status'; status.dataset.state = state;
-    const icon = document.createElement('span'); icon.className = 'fit-icon'; icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = state === 'fit' ? '\u2713' : state === 'too-large' ? '\u2715' : state === 'warning' ? '\u26a0' : '?';
-    const label = document.createElement('span'); label.textContent = text;
-    status.append(icon, label); return status;
+  function setUpdateSymbol(element, state) {
+    const paths = {
+      updating: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 12-2L20 12M4 12l2.5 5a7 7 0 0 0 12-2"/>',
+      error: '<path d="M6 6l12 12M18 6 6 18"/>',
+      current: '<path d="m5 12 5 5 9-10"/>'
+    };
+    element.innerHTML = paths[state] ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + paths[state] + '</svg>' : '?';
+  }
+  const pendingNodes = new Set();
+  const requestedNodes = new Map();
+  async function updateDevice(nodeName, lastSeen) {
+    const status = $('device-refresh-status');
+    pendingNodes.add(nodeName);
+    status.textContent = 'Requesting a list check from ' + nodeName + '...';
+    try {
+      const response = await fetch(endpoint('update-device'), {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({node:nodeName})
+      });
+      if (!response.ok) throw new Error();
+      requestedNodes.set(nodeName, {lastSeen, sentAt: Date.now()});
+      status.textContent = 'List check requested from ' + nodeName + '; waiting for its report.';
+      setTimeout(poll, 2000); setTimeout(poll, 7000); setTimeout(poll, 30000);
+    } catch (_) { status.textContent = 'Could not request a list check from ' + nodeName + '.'; }
+    finally { pendingNodes.delete(nodeName); await poll(); }
   }
   function render(data) {
     const m = data.manifest;
@@ -149,9 +183,51 @@
     nodeList.replaceChildren();
     $('nodes-empty').hidden = nodes.length > 0;
     for (const node of nodes) {
-      const row = document.createElement('li'); row.className = 'source';
-      const name = document.createElement('div'); name.className = 'source-name';
-      const label = document.createElement('span'); label.textContent = node.node; name.append(label);
+      const request = requestedNodes.get(node.node);
+      if (request && node.last_seen !== request.lastSeen && !node.stale) {
+        if (node.update_state === 'updating') {
+          $('device-refresh-status').textContent = node.node + ' is checking the list.';
+        } else {
+          const result = node.update_state === 'error' ? 'the last check failed' :
+            node.list_status === 'current' ? 'the list is up to date' :
+            node.list_status === 'obsolete' ? 'the list is still obsolete' : 'the list status is unknown';
+          $('device-refresh-status').textContent = node.node + ' reported: ' + result + '.';
+          requestedNodes.delete(node.node);
+        }
+      } else if (request && Date.now() - request.sentAt >= 30000) {
+        $('device-refresh-status').textContent = 'No new report from ' + node.node + ' yet; the request may not have reached it.';
+        requestedNodes.delete(node.node);
+      }
+      const row = document.createElement('li'); row.className = 'card device-card';
+      const header = document.createElement('div'); header.className = 'device-header';
+      const name = document.createElement('div'); name.className = 'device-name'; name.textContent = node.node;
+      const indicators = document.createElement('div'); indicators.className = 'device-indicators';
+      const usableCapacity = node.capacity == null ? 0 : Math.min(Number(node.capacity), 14 * 1048576);
+      const nearlyFull = node.fits === true && usableCapacity > 0 && (usableCapacity - Number(m && m.size)) / usableCapacity < 0.1;
+      const fit = node.stale ? 'stale report' : !m ? 'no published artifact' : node.fits === true ? (nearlyFull ? 'artifact fits, less than 10% free' : 'current artifact fits') : node.fits === false ? 'current artifact too large' : 'artifact fit unknown';
+      const fitState = node.stale || !m || node.fits == null ? 'unknown' : nearlyFull ? 'warning' : node.fits === true ? 'fit' : 'too-large';
+      const fitIcon = document.createElement('span'); fitIcon.className = 'indicator storage-icon'; fitIcon.dataset.state = fitState;
+      fitIcon.title = 'Storage: ' + fit; fitIcon.setAttribute('role', 'img'); fitIcon.setAttribute('aria-label', fitIcon.title); fitIcon.tabIndex = 0;
+      fitIcon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18M7 17h2m3 0h2"/></svg>';
+      const fitBadge = document.createElement('span'); fitBadge.className = 'storage-badge'; fitBadge.setAttribute('aria-hidden', 'true');
+      fitBadge.textContent = fitState === 'fit' ? '\u2713' : fitState === 'too-large' ? '\u00d7' : fitState === 'warning' ? '!' : '?';
+      fitIcon.append(fitBadge);
+      const versionText = node.list_version ? 'Version ' + node.list_version : 'Version unavailable';
+      const updating = !node.stale && node.update_state === 'updating';
+      const failed = !node.stale && node.update_state === 'error';
+      const pending = pendingNodes.has(node.node);
+      const versionState = updating || pending ? 'updating' : failed || node.list_status === 'obsolete' ? 'too-large' : node.list_status === 'current' ? 'fit' : 'unknown';
+      const versionStatus = updating ? 'updating' : failed ? 'last update failed' : node.list_status === 'current' ? 'up to date' : node.list_status === 'obsolete' ? 'obsolete' : 'status unknown';
+      const updateIcon = document.createElement('button'); updateIcon.type = 'button'; updateIcon.className = 'indicator'; updateIcon.dataset.state = versionState;
+      updateIcon.disabled = !node.can_update || node.stale || updating || pending;
+      const action = !node.can_update ? 'Updates unavailable for this device' : node.stale ? 'Device report is stale' : updating ? 'Update in progress' : 'Click to check for the published list and download it if different';
+      updateIcon.title = versionText + ' - ' + versionStatus + '. ' + action;
+      updateIcon.setAttribute('aria-label', node.node + ': ' + updateIcon.title);
+      const symbol = document.createElement('span'); symbol.className = 'indicator-symbol'; symbol.setAttribute('aria-hidden', 'true');
+      setUpdateSymbol(symbol, updating || pending ? 'updating' : failed || node.list_status === 'obsolete' ? 'error' : node.list_status === 'current' ? 'current' : 'unknown');
+      updateIcon.append(symbol);
+      updateIcon.addEventListener('click', () => { updateIcon.disabled = true; updateIcon.dataset.state = 'updating'; setUpdateSymbol(symbol, 'updating'); return updateDevice(node.node, node.last_seen); });
+      indicators.append(fitIcon, updateIcon); header.append(name, indicators); row.append(header);
       if (Array.isArray(node.partitions) && node.partitions.length) {
         const details = document.createElement('details'); details.dataset.node = node.node; details.open = expanded.has(node.node);
         const summary = document.createElement('summary'); summary.textContent = 'Partition table';
@@ -161,20 +237,11 @@
           entry.textContent = p.name + ': ' + Number(p.size).toLocaleString() + ' bytes at 0x' + Number(p.offset).toString(16);
           entries.append(entry);
         }
-        details.append(summary, entries); name.append(details);
+        details.append(summary, entries); row.append(details);
       }
-      const detail = document.createElement('div'); detail.className = 'source-detail';
-      const capacity = node.capacity == null ? 'No blocklist partition reported' : (Number(node.capacity) / 1048576).toFixed(2) + ' MiB capacity';
-      const usableCapacity = node.capacity == null ? 0 : Math.min(Number(node.capacity), 14 * 1048576);
-      const nearlyFull = node.fits === true && usableCapacity > 0 && (usableCapacity - Number(m && m.size)) / usableCapacity < 0.1;
-      const fit = node.stale ? 'stale report' : !m ? 'no artifact' : node.fits === true ? (nearlyFull ? 'fits, less than 10% free' : 'current artifact fits') : node.fits === false ? 'current artifact too large' : 'fit unknown';
-      const fitState = node.stale || !m || node.fits == null ? 'unknown' : nearlyFull ? 'warning' : node.fits === true ? 'fit' : 'too-large';
-      const capacityText = document.createElement('span'); capacityText.textContent = 'Blocklist: ' + capacity + ' \u00b7 ';
-      if (node.capacity != null) capacityText.title = Number(node.capacity).toLocaleString() + ' bytes';
-      detail.append(capacityText, makeFitStatus(fitState, fit));
-      const lastSeen = document.createElement('div'); lastSeen.textContent = 'Last seen ' + new Date(node.last_seen).toLocaleString();
-      detail.append(lastSeen);
-      row.append(name, detail); nodeList.append(row);
+      const lastSeen = document.createElement('div'); lastSeen.className = 'device-last-seen';
+      lastSeen.textContent = 'Last seen ' + new Date(node.last_seen).toLocaleString();
+      row.append(lastSeen); nodeList.append(row);
     }
     const list = $('sources'); list.replaceChildren();
     const sources = Array.isArray(data.sources) ? data.sources : [];
@@ -189,11 +256,31 @@
     }
     updateButton();
   }
-  async function poll() {
-    try { const response = await fetch(endpoint('status'), {cache:'no-store'}); if (!response.ok) throw new Error(); render(await response.json()); }
-    catch (_) { $('status-card').dataset.state = 'error'; $('status-title').textContent = 'Unable to load status'; $('status-description').textContent = 'Check that the app is running, then try again.'; $('status-icon').textContent = '!'; }
-    clearTimeout(timer); timer = setTimeout(poll, running ? 2000 : 10000);
+  function poll() {
+    if (pollInFlight) return pollInFlight;
+    clearTimeout(timer);
+    pollInFlight = (async () => {
+      try { const response = await fetch(endpoint('status'), {cache:'no-store'}); if (!response.ok) throw new Error(); render(await response.json()); return true; }
+      catch (_) { $('status-card').dataset.state = 'error'; $('status-title').textContent = 'Unable to load status'; $('status-description').textContent = 'Check that the app is running, then try again.'; $('status-icon').textContent = '!'; return false; }
+      finally { pollInFlight = null; timer = setTimeout(poll, running ? 2000 : 10000); }
+    })();
+    return pollInFlight;
   }
+  async function requestDevices(buttonId, endpointName, verb) {
+    const button = $(buttonId), status = $('device-refresh-status');
+    button.disabled = true; status.textContent = 'Sending requests...';
+    try {
+      const response = await fetch(endpoint(endpointName), {method:'POST'});
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      status.textContent = 'Requested ' + verb + ' from ' + result.requested + ' device(s); ' + result.unsupported + ' do not support this request' + (result.failed ? ', ' + result.failed + ' could not be contacted.' : '.');
+      await poll();
+      if (endpointName === 'refresh-devices' && result.requested) setTimeout(poll, 7000);
+    } catch (_) { status.textContent = 'Could not send device requests.'; }
+    finally { button.disabled = false; }
+  }
+  $('refresh-devices').addEventListener('click', () => requestDevices('refresh-devices', 'refresh-devices', 'a report'));
+  $('update-devices').addEventListener('click', () => requestDevices('update-devices', 'update-devices', 'a list check'));
   $('refresh').addEventListener('click', async () => {
     sending = true; updateButton();
     try { const response = await fetch(endpoint('refresh'), {method:'POST'}); if (!response.ok) throw new Error(); }

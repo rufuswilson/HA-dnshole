@@ -78,6 +78,10 @@ esp_http_client_handle_t open_http(const char *url, int64_t &length) {
 void close_http(esp_http_client_handle_t c) { esp_http_client_close(c); esp_http_client_cleanup(c); }
 }
 
+bool EspHole::hash_slot(int slot, uint8_t *digest) {
+  return slot >= 0 && slot < 2 && hash_partition(slots_[slot], stores_[slot].size(), digest);
+}
+
 bool EspHole::load_active() {
   Metadata meta{};
   MetadataState state = read_metadata(meta);
@@ -108,9 +112,15 @@ bool EspHole::load_active() {
 void EspHole::update_task_entry(void *arg) { static_cast<EspHole *>(arg)->update_loop(); vTaskDelete(nullptr); }
 void EspHole::update_loop() {
   for (;;) {
+    update_state_.store(1); report_requested_.store(true);
     bool ok = update_once();
+    update_state_.store(ok ? 0 : 2); report_requested_.store(true);
     if (!ok) ESP_LOGW(TAG, "List update failed; retrying in one minute");
-    vTaskDelay(pdMS_TO_TICKS(ok ? 3600000 : 60000));
+    unsigned seconds = ok ? 3600 : 60;
+    while (seconds--) {
+      if (update_requested_.exchange(false)) break;
+      vTaskDelay(pdMS_TO_TICKS(1000));
+    }
   }
 }
 bool EspHole::update_once() {
@@ -171,8 +181,9 @@ bool EspHole::update_once() {
   if (!save_metadata(meta)) { close_http(client); return false; }
   if (single_slot) {
     xSemaphoreTake(list_mutex_, portMAX_DELAY);
-    serving_ = false; active_ = -1;
+    serving_ = false; active_ = -1; digest_known_ = false;
     xSemaphoreGive(list_mutex_);
+    report_requested_.store(true);
     ESP_LOGW(TAG, "Overwriting the only list slot; filtering is unavailable until validation succeeds");
   }
   ok = esp_partition_erase_range(slots_[target], 0, erase_size) == ESP_OK;
@@ -193,7 +204,9 @@ bool EspHole::update_once() {
   if (!save_metadata(meta)) return false;
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
   active_ = target; serving_ = true;
+  memcpy(active_digest_, digest, sizeof(digest)); digest_known_ = true;
   xSemaphoreGive(list_mutex_);
+  report_requested_.store(true);
   ESP_LOGI(TAG, "Activated validated list with %u domains", static_cast<unsigned>(count));
   return true;
 }

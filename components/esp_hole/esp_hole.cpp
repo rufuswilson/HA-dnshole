@@ -1,6 +1,7 @@
 #include "esp_hole.h"
 #include "esphome/core/log.h"
 #include "lwip/inet.h"
+#include "esp_random.h"
 #include <fcntl.h>
 #include <errno.h>
 #include <stdio.h>
@@ -21,6 +22,8 @@ void EspHole::set_reporting(uint32_t host, uint16_t port, const char *name) {
 }
 
 void EspHole::setup() {
+  list_mutex_ = xSemaphoreCreateMutex();
+  if (!list_mutex_) { ESP_LOGE(TAG, "Cannot create list mutex"); mark_failed(); return; }
   if (xTaskCreate(task_entry, "esp_hole", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS) {
     ESP_LOGE(TAG, "Could not create DNS task");
     mark_failed();
@@ -53,15 +56,71 @@ static bool send_all(int fd, const char *data, size_t size, TickType_t started) 
   return true;
 }
 void EspHole::report_loop() {
+  for (size_t i = 0; i < 4; ++i)
+    snprintf(report_token_ + i * 8, 9, "%08lx", static_cast<unsigned long>(esp_random()));
+  int fd = -1;
   for (;;) {
+    if (fd < 0) {
+      fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+      sockaddr_in local{}; local.sin_family = AF_INET; local.sin_port = htons(report_listen_port_);
+      local.sin_addr.s_addr = htonl(INADDR_ANY);
+      if (fd < 0 || bind(fd, reinterpret_cast<sockaddr *>(&local), sizeof(local)) < 0) {
+        if (fd >= 0) close(fd);
+        fd = -1; report_listening_ = false;
+      } else report_listening_ = true;
+    }
+    report_requested_.exchange(false);
     bool sent = send_report();
     if (!sent) ESP_LOGW(TAG, "Could not send partition report");
-    vTaskDelay(pdMS_TO_TICKS(sent ? 300000 : 30000));
+    TickType_t started = xTaskGetTickCount();
+    uint32_t interval = sent && fd >= 0 ? 300000 : 30000;
+    while (fd >= 0) {
+      TickType_t elapsed = xTaskGetTickCount() - started;
+      if (elapsed >= pdMS_TO_TICKS(interval) || report_requested_.load()) break;
+      uint32_t ms = (pdMS_TO_TICKS(interval) - elapsed) * portTICK_PERIOD_MS;
+      if (ms > 1000) ms = 1000;
+      timeval timeout{static_cast<long>(ms / 1000), static_cast<long>((ms % 1000) * 1000)};
+      fd_set readfds; FD_ZERO(&readfds); FD_SET(fd, &readfds);
+      int ready = select(fd + 1, &readfds, nullptr, nullptr, &timeout);
+      if (ready == 0) continue;
+      if (ready < 0) { close(fd); fd = -1; report_listening_ = false; break; }
+      char message[64];
+      int n = recv(fd, message, sizeof(message), 0);
+      elapsed = xTaskGetTickCount() - started;
+      const char report_prefix[] = "ESPHOLE_REPORT_V1 ";
+      const char update_prefix[] = "ESPHOLE_UPDATE_V1 ";
+      if (n == static_cast<int>(sizeof(report_prefix) - 1 + 32) &&
+          !memcmp(message, report_prefix, sizeof(report_prefix) - 1) &&
+          !memcmp(message + sizeof(report_prefix) - 1, report_token_, 32)) {
+        if (elapsed < pdMS_TO_TICKS(5000)) vTaskDelay(pdMS_TO_TICKS(5000) - elapsed);
+        break;
+      }
+      if (update_url_ && n == static_cast<int>(sizeof(update_prefix) - 1 + 32) &&
+          !memcmp(message, update_prefix, sizeof(update_prefix) - 1) &&
+          !memcmp(message + sizeof(update_prefix) - 1, report_token_, 32)) update_requested_.store(true);
+    }
+    if (fd < 0) vTaskDelay(pdMS_TO_TICKS(30000));
   }
 }
 bool EspHole::send_report() {
   char body[4096];
-  int used = snprintf(body, sizeof(body), "{\"node\":\"%s\",\"partitions\":[", report_name_);
+  char digest_json[67] = "null";
+  xSemaphoreTake(list_mutex_, portMAX_DELAY);
+  if (serving_ && digest_known_) {
+    static const char hex[] = "0123456789abcdef";
+    digest_json[0] = '"';
+    for (size_t i = 0; i < 32; ++i) {
+      digest_json[1 + i * 2] = hex[active_digest_[i] >> 4];
+      digest_json[2 + i * 2] = hex[active_digest_[i] & 15];
+    }
+    digest_json[65] = '"'; digest_json[66] = 0;
+  }
+  xSemaphoreGive(list_mutex_);
+  uint8_t update_state = update_state_.load();
+  const char *update_status = update_state == 1 ? "updating" : update_state == 2 ? "error" : "idle";
+  int used = report_listening_
+      ? snprintf(body, sizeof(body), "{\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"refresh_port\":%u,\"refresh_token\":\"%s\",\"can_update\":%s,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(report_listen_port_), report_token_, update_url_ ? "true" : "false")
+      : snprintf(body, sizeof(body), "{\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"partitions\":[", report_name_, digest_json, update_status);
   if (used < 0 || static_cast<size_t>(used) >= sizeof(body)) return false;
   unsigned count = 0;
   esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
@@ -176,12 +235,17 @@ void EspHole::run() {
   if (slots_[0]) ESP_LOGI(TAG, "List slot 0: %s", slots_[0]->label);
   if (slots_[1]) ESP_LOGI(TAG, "List slot 1: %s", slots_[1]->label);
   readers_[0].set(slots_[0]); readers_[1].set(slots_[1]);
-  list_mutex_ = xSemaphoreCreateMutex();
-  if (!list_mutex_) { ESP_LOGE(TAG, "Cannot create list mutex"); return; }
   if (!load_active()) {
     if (seed_ && seed_empty_partition(partition) && stores_[0].validate()) active_ = 0;
   }
+  uint8_t digest[32];
+  bool known = active_ >= 0 && hash_slot(active_, digest);
+  xSemaphoreTake(list_mutex_, portMAX_DELAY);
   serving_ = active_ >= 0;
+  digest_known_ = known;
+  if (known) memcpy(active_digest_, digest, sizeof(digest));
+  xSemaphoreGive(list_mutex_);
+  report_requested_.store(true);
   if (update_url_ && xTaskCreate(update_task_entry, "esphole_update", 12288, this, 1, nullptr) != pdPASS)
     ESP_LOGE(TAG, "Could not create update task");
   if (active_ >= 0) ESP_LOGI(TAG, "Validated %u domains (%u bytes)", (unsigned) stores_[active_].count(), (unsigned) stores_[active_].size());
@@ -230,6 +294,7 @@ void EspHole::run() {
           Match match = serving_ ? stores_[active_].match(domain_) : Match::NO;
           if (match == Match::ERROR) {
             serving_ = false;
+            report_requested_.store(true);
             ESP_LOGE(TAG, "List read failed; query dropped, future queries bypass filtering");
           }
           xSemaphoreGive(list_mutex_);
