@@ -9,7 +9,7 @@ HAGEZI = {
             "multi_light": "light", "multi_normal": "multi", "multi_pro": "pro",
             "multi_pro_mini": "pro.mini", "multi_pro_plus": "pro.plus",
             "multi_pro_plus_mini": "pro.plus.mini", "multi_ultimate": "ultimate",
-            "multi_ultimate_mini": "ultimate.mini", "threat_medium": "tif.medium",
+            "multi_ultimate_mini": "ultimate.mini", "threat_full": "tif", "threat_medium": "tif.medium",
             "threat_mini": "tif.mini", "fake": "fake", "popup_ads": "popupads",
             "dynamic_dns": "dyndns", "badware_hoster": "hoster",
             "doh": "doh", "doh_vpn_proxy": "doh-vpn-proxy-bypass",
@@ -28,7 +28,7 @@ HAGEZI = {
     "groups": {
         "multi_list": ("multi_light", "multi_normal", "multi_pro", "multi_pro_mini",
                   "multi_pro_plus", "multi_pro_plus_mini", "multi_ultimate", "multi_ultimate_mini"),
-        "threat_list": ("threat_medium", "threat_mini"),
+        "threat_list": ("threat_full", "threat_medium", "threat_mini"),
         "gambling_list": ("gambling", "gambling_medium", "gambling_mini"),
     },
     "display": {
@@ -38,7 +38,7 @@ HAGEZI = {
         "multi_light": "Light", "multi_normal": "Normal", "multi_pro": "Pro",
         "multi_pro_mini": "Pro Mini", "multi_pro_plus": "Pro++",
         "multi_pro_plus_mini": "Pro++ Mini", "multi_ultimate": "Ultimate",
-        "multi_ultimate_mini": "Ultimate Mini", "threat_medium": "Medium",
+        "multi_ultimate_mini": "Ultimate Mini", "threat_full": "Full", "threat_medium": "Medium",
         "threat_mini": "Mini", "fake": "Fake Sites", "popup_ads": "Pop-up Ads",
         "dynamic_dns": "Dynamic DNS", "badware_hoster": "Badware Hoster", "doh": "DNS over HTTPS",
         "doh_vpn_proxy": "DoH, VPN and Proxy Bypass", "no_safesearch": "No SafeSearch",

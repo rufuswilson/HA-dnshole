@@ -14,11 +14,11 @@ SUFFIX = "-onlydomains.txt"
 MAX_BYTES = 32 * 1024 * 1024
 
 
-def discover(files, known):
+def discover(files, known, ignored=()):
     candidates, review = {}, []
     for item in files:
         name = item.get("name", "")
-        if not name.endswith(SUFFIX) or name in known:
+        if not name.endswith(SUFFIX) or name in known or name in ignored:
             continue
         stem = name[:-len(SUFFIX)]
         # Group variants, exception lists, and large lists require human review.
@@ -49,14 +49,18 @@ def main():
         raise ValueError("invalid upstream catalog")
     known = {url.rsplit("/", 1)[-1] for url in HAGEZI["lists"].values()}
     existing = json.loads((APP / "discovered_hagezi.json").read_text(encoding="utf-8"))
-    candidates, review = discover(files, known)
+    previous_report = json.loads((APP / "catalog_review.json").read_text(encoding="utf-8"))
+    ignored = previous_report.get("ignored", [])
+    if not isinstance(ignored, list) or any(not isinstance(name, str) or not name.endswith(SUFFIX) for name in ignored):
+        raise ValueError("invalid ignored catalog entries")
+    candidates, review = discover(files, known, set(ignored))
     for key, url in candidates.items():
         if key in HAGEZI["lists"] and HAGEZI["lists"][key] != url:
             raise ValueError("catalog key collision: " + key)
     updated = {**existing, **candidates}
     available = {item.get("name") for item in files}
     missing = sorted(name for name in known if name not in available)
-    report = {"requires_review": review, "missing_existing_files": missing}
+    report = {"requires_review": review, "ignored": ignored, "missing_existing_files": missing}
     # Do not rewrite files until all discovery and validation succeeds.
     (APP / "discovered_hagezi.json").write_text(json.dumps(updated, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (APP / "catalog_review.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

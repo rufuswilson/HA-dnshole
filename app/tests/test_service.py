@@ -590,6 +590,8 @@ class ContractTests(unittest.TestCase):
             self.assertTrue({item for choices in definition["groups"].values() for item in choices} <= set(definition["lists"]))
 
     def test_hagezi_dropdown_choices(self):
+        full_tif = service.configured_sources({"hagezi": {"threat_list": "Full"}})
+        self.assertEqual(full_tif[0]["url"], "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif-onlydomains.txt")
         self.assertEqual(service.configured_sources({"hagezi": {"multi_list": "off", "threat_list": "off", "gambling_list": "off"}}), [])
         for group, choices in HAGEZI["groups"].items():
             for choice in choices:

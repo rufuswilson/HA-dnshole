@@ -1,9 +1,9 @@
 {
-  "requires_review": [
+  "requires_review": [],
+  "ignored": [
     "mutti-onlydomains.txt",
     "spam-tlds-allow-onlydomains.txt",
     "spam-tlds-onlydomains.txt",
-    "tif-onlydomains.txt",
     "whitelist-referral-onlydomains.txt"
   ],
   "missing_existing_files": []

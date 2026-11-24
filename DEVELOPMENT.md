@@ -36,7 +36,7 @@ The smoke test creates temporary containers and a private network, checks public
 
 ## Catalog maintenance
 
-The weekly catalog workflow checks HaGeZi for additions and missing files, then proposes changes in a pull request to `development`. New compatible-looking standalone lists are added disabled and require review; ambiguous group variants, exception lists, and oversized files are listed in `app/catalog_review.json` for manual classification. A maintainer reviews the proposal and records the changes in the next app release and changelog. New choices reach the dashboard through an app update.
+The weekly catalog workflow checks HaGeZi for additions and missing files, then proposes changes in a pull request to `development`. New compatible-looking standalone lists are added disabled and require review; ambiguous group variants, exception lists, and oversized files are listed in `app/catalog_review.json` for manual classification. Move entries to `ignored` in that file to keep them out of future discovery results; remove them from `ignored` to reconsider them. A maintainer reviews the proposal and records the changes in the next app release and changelog. New choices reach the dashboard through an app update.
 
 ## Release work
 
