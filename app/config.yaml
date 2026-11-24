@@ -1,5 +1,5 @@
 name: DNShole Dashboard
-version: "0.6.4"
+version: "0.6.5"
 slug: dnshole_dashboard
 description: Generate domain blocklists for DNShole nodes
 arch:

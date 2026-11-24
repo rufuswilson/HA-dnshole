@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.5
+
+- Add the full HaGeZi Threat Intelligence feed as a selectable list; its size may exceed some device partitions.
+
 ## 0.6.4
 
 - Made publisher_public_key optional.
