@@ -6,18 +6,24 @@ The generator publishes and restores format 2, documented in [BLOCKLIST_FORMAT.m
 
 ## Tests
 
+The release checks workflow runs on pushes and pull requests. It runs the app and dashboard tests, the Docker image smoke test, ESPHome 2026.11.0 configuration and code generation tests, and the host-side C++ core and DNS TCP checks. These checks do not build firmware or replace Supervisor and physical-device testing.
+
 Run the app tests with:
 
 ```sh
 python -m pip install cryptography==46.0.7
 python -m unittest discover -s app/tests -v
+node app/tests/dashboard_test.js
 ```
 
-Run the component configuration tests with ESPHome installed:
+Run the component configuration tests with ESPHome 2026.11.0 installed:
 
 ```sh
+python -m pip install esphome==2026.11.0
 python -m unittest discover -s component_tests -v
 ```
+
+The configuration tests skip when ESPHome is absent; install it before relying on their results. For the C++ core and DNS TCP checks, follow the commands in the [component documentation](components/dnshole/README.md).
 
 With Docker running, build and run the app smoke test:
 

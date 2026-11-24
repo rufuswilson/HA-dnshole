@@ -1,0 +1,59 @@
+name: Release checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: App and dashboard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install cryptography==46.0.7
+      - run: python -m unittest discover -s app/tests -v
+      - run: node app/tests/dashboard_test.js
+      - name: Build app image
+        run: docker build -t dnshole-ha-test:local app
+      - name: Run app image smoke test
+        run: python app/tests/docker_smoke.py
+
+  esphome:
+    name: ESPHome configuration and code generation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install esphome==2026.11.0
+      - name: Verify ESPHome is installed
+        run: python -m esphome version
+      - run: python -m unittest discover -s component_tests -v
+
+  component:
+    name: Host-side component checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and run core test
+        run: |
+          g++ -std=c++17 -Wall -Wextra components/dnshole/core.cpp component_tests/core_test.cpp -o /tmp/dnshole-core-test
+          python component_tests/run_core_test.py /tmp/dnshole-core-test
+      - name: Build and run DNS TCP test
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pthread components/dnshole/core.cpp components/dnshole/dns_tcp.cpp component_tests/dns_tcp_test.cpp -o /tmp/dnshole-dns-tcp-test
+          /tmp/dnshole-dns-tcp-test
