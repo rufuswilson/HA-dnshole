@@ -115,23 +115,59 @@ Match Store::match(const char *name) {
   }
   return Match::NO;
 }
-size_t question(const uint8_t *p, size_t n, char *domain, size_t cap) {
-  if (n < 17 || n > 512 || (p[2] & 0xfa) || p[4] || p[5] != 1 ||
-      p[6] || p[7] || p[8] || p[9] || p[10] || p[11]) return 0;
+bool parse_query(const uint8_t *p, size_t n, char *domain, size_t cap, DnsQuery &q) {
+  q = DnsQuery{};
+  if (n < 17 || n > MAX_DNS_PACKET || (p[2] & 0xfa) || p[4] || p[5] != 1 ||
+      p[6] || p[7] || p[8] || p[9] || p[10] || p[11] > 1) return false;
   size_t pos = 12, used = 0, wire = 1;
   while (pos < n) {
     uint8_t len = p[pos++];
     if (!len) {
-      if (pos + 4 != n || used >= cap) return 0;
-      domain[used] = 0; return pos + 4;
+      if (n - pos < 4 || used >= cap) return false;
+      domain[used] = 0; pos += 4; q.question_end = pos;
+      break;
     }
-    if (len > 63 || pos + len > n || (wire += len + 1) > 255 || used + len + (used != 0) >= cap) return 0;
+    if (len > 63 || len > n - pos || (wire += len + 1) > 255 || used + len + (used != 0) >= cap) return false;
     if (used) domain[used++] = '.';
     for (unsigned i = 0; i < len; ++i) {
-      if (p[pos] >= 128 || p[pos] == 0 || p[pos] == '.') return 0;
+      if (p[pos] >= 128 || p[pos] == 0 || p[pos] == '.') return false;
       domain[used++] = static_cast<char>(p[pos++]);
     }
   }
-  return 0;
+  if (!q.question_end) return false;
+  if (!p[11]) return pos == n;
+  if (n - pos < 11 || p[pos] != 0 || p[pos + 1] != 0 || p[pos + 2] != 41 || p[pos + 5] != 0) return false;
+  q.opt_offset = pos;
+  unsigned advertised = unsigned(p[pos + 3]) * 256 + p[pos + 4];
+  q.udp_size = advertised < 512 ? 512 : advertised > MAX_DNS_PACKET ? MAX_DNS_PACKET : advertised;
+  q.version = p[pos + 6];
+  size_t options = unsigned(p[pos + 9]) * 256 + p[pos + 10];
+  pos += 11;
+  if (options != n - pos) return false;
+  while (pos < n) {
+    if (n - pos < 4) return false;
+    size_t option_len = unsigned(p[pos + 2]) * 256 + p[pos + 3];
+    pos += 4;
+    if (option_len > n - pos) return false;
+    pos += option_len;
+  }
+  return true;
+}
+size_t local_response(uint8_t *p, const DnsQuery &q, uint8_t rcode, bool bad_version) {
+  uint8_t dnssec = q.opt_offset ? p[q.opt_offset + 7] & 0x80 : 0;
+  p[2] = 0x80 | (p[2] & 1); p[3] = (p[3] & 0x10) | rcode;
+  p[6] = p[7] = p[8] = p[9] = p[10] = 0; p[11] = q.opt_offset ? 1 : 0;
+  size_t pos = q.question_end;
+  if (q.opt_offset) {
+    const uint8_t opt[] = {0, 0, 41, uint8_t(MAX_DNS_PACKET >> 8), uint8_t(MAX_DNS_PACKET),
+                           uint8_t(bad_version ? 1 : 0), 0, dnssec, 0, 0, 0};
+    memcpy(p + pos, opt, sizeof(opt)); pos += sizeof(opt);
+  }
+  return pos;
+}
+bool matches_response(const uint8_t *r, size_t n, const uint8_t *request, const DnsQuery &q, size_t max_length) {
+  return n >= q.question_end && n <= (max_length ? max_length : q.udp_size) && r[0] == request[0] && r[1] == request[1] &&
+      (r[2] & 0xf8) == 0x80 && r[4] == 0 && r[5] == 1 &&
+      !memcmp(r + 12, request + 12, q.question_end - 12);
 }
 }}  // namespace esphome::esp_hole

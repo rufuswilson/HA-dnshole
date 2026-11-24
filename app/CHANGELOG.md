@@ -1,9 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- Add a dashboard DNS test for a selected reporting device and domain.
+- Add EDNS support to the experimental DNS component, including UDP responses up to 1232 bytes and handling of unsupported EDNS versions. DNS clients can retry truncated UDP replies over TCP.
+- Add DNS wire-level and UDP/TCP client compatibility checks.
+- Add optional ESPHome entities for DNS and filtering status, query counts, and a filtering switch.
+- Clarify the example names for DNS listener status, blocking status, query counts, and the blocking switch.
+- Use `queries_received` and `queries_blocked` for counters, and `status_dns` and `status_filtering` for status entities.
+
 ## 0.3.9
 
 - Show device update request progress, reported results, and a message when no new report arrives.
-
 - Show each device in a separate card, with storage and clickable update-status icons in the upper-right corner.
 - Add dashboard buttons to request fresh device reports and trigger a check for the currently published list on compatible devices.
 - Show each device's active list version and whether it matches the published list.

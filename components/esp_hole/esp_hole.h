@@ -1,6 +1,10 @@
 #pragma once
 #include "esphome/core/component.h"
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/sensor/sensor.h"
+#include "esphome/components/switch/switch.h"
 #include "core.h"
+#include "dns_tcp.h"
 #include "esp_partition.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -9,6 +13,14 @@
 #include <atomic>
 
 namespace esphome { namespace esp_hole {
+class EspHole;
+class FilteringSwitch : public switch_::Switch {
+ public:
+  void set_parent(EspHole *parent) { parent_ = parent; }
+ protected:
+  void write_state(bool state) override;
+  EspHole *parent_{nullptr};
+};
 class PartitionReader : public Reader {
  public:
   void set(const esp_partition_t *p) { partition_ = p; }
@@ -31,11 +43,21 @@ class EspHole : public Component {
   void set_reporting(uint32_t host, uint16_t port, const char *name);
   void set_report_listen_port(uint16_t port) { report_listen_port_ = port; }
   void set_update_url(const char *url) { update_url_ = url; }
+  void set_dns_status(binary_sensor::BinarySensor *s) { dns_status_ = s; }
+  void set_filtering_status(binary_sensor::BinarySensor *s) { filtering_status_ = s; }
+  void set_queries_sensor(sensor::Sensor *s) { queries_sensor_ = s; }
+  void set_blocked_sensor(sensor::Sensor *s) { blocked_sensor_ = s; }
+  void set_filtering_switch(FilteringSwitch *s) { filtering_switch_ = s; }
+  void set_filtering_enabled(bool enabled) { filtering_enabled_.store(enabled); }
   void setup() override;
+  void loop() override;
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::LATE; }
  private:
   static void task_entry(void *arg);
+  static void tcp_task_entry(void *arg);
+  static TcpAction tcp_query(void *context, uint8_t *packet, size_t &length, DnsQuery &parsed);
+  void tcp_loop();
   static void report_task_entry(void *arg);
   static void update_task_entry(void *arg);
   void update_loop();
@@ -51,7 +73,15 @@ class EspHole : public Component {
   const esp_partition_t *slots_[2]{};
   SemaphoreHandle_t list_mutex_{nullptr};
   int active_{-1};
-  bool serving_{false};
+  std::atomic<bool> serving_{false};
+  std::atomic<bool> listening_{false};
+  std::atomic<bool> filtering_enabled_{true};
+  std::atomic<uint32_t> queries_{0}, blocked_{0};
+  binary_sensor::BinarySensor *dns_status_{nullptr}, *filtering_status_{nullptr};
+  sensor::Sensor *queries_sensor_{nullptr}, *blocked_sensor_{nullptr};
+  FilteringSwitch *filtering_switch_{nullptr};
+  uint32_t last_publish_{0};
+  bool published_{false};
   bool digest_known_{false};
   uint8_t active_digest_[32]{};
   const char *update_url_{nullptr};
@@ -71,8 +101,11 @@ class EspHole : public Component {
   char report_token_[33]{};
   char report_name_[33]{};
   // One query and one response, including a byte to detect oversize datagrams.
-  uint8_t query_[513]{};
-  uint8_t response_[513]{};
+  uint8_t query_[MAX_DNS_PACKET + 1]{};
+  uint8_t response_[MAX_DNS_PACKET + 1]{};
   char domain_[254]{};
+  uint8_t tcp_query_[MAX_DNS_PACKET]{};
+  uint8_t tcp_response_[MAX_TCP_DNS_RESPONSE]{};
+  char tcp_domain_[254]{};
 };
 }}  // namespace esphome::esp_hole

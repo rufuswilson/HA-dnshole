@@ -37,6 +37,15 @@ class Store {
   char target_[MAX_NAME + 1]{};
 };
 
-// Returns the question's end offset, or 0 for unsupported/malformed packets.
-size_t question(const uint8_t *packet, size_t length, char *domain, size_t domain_capacity);
+constexpr size_t MAX_DNS_PACKET = 1232;
+struct DnsQuery {
+  size_t question_end{0};
+  size_t opt_offset{0};
+  uint16_t udp_size{512};
+  uint8_t version{0};
+};
+// Accept one uncompressed question and at most one well-formed OPT record.
+bool parse_query(const uint8_t *packet, size_t length, char *domain, size_t capacity, DnsQuery &query);
+size_t local_response(uint8_t *packet, const DnsQuery &query, uint8_t rcode, bool bad_version = false);
+bool matches_response(const uint8_t *response, size_t length, const uint8_t *request, const DnsQuery &query, size_t max_length = 0);
 }}  // namespace esphome::esp_hole

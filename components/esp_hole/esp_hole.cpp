@@ -1,5 +1,6 @@
 #include "esp_hole.h"
 #include "esphome/core/log.h"
+#include "esphome/core/hal.h"
 #include "lwip/inet.h"
 #include "esp_random.h"
 #include <fcntl.h>
@@ -15,6 +16,23 @@ static constexpr uint32_t TIMEOUT_MS = 2000;
 static constexpr size_t SEED_PARTITION_SIZE = 65536;
 static constexpr size_t SEED_MAX_SIZE = 8192;
 static constexpr uint32_t REPORT_STACK_BYTES = 8192;
+
+void FilteringSwitch::write_state(bool state) {
+  parent_->set_filtering_enabled(state);
+  publish_state(state);
+}
+
+void EspHole::loop() {
+  uint32_t now = millis();
+  if (published_ && now - last_publish_ < 1000) return;
+  last_publish_ = now;
+  if (!published_ && filtering_switch_) filtering_switch_->publish_state(filtering_enabled_.load());
+  published_ = true;
+  if (dns_status_) dns_status_->publish_state(listening_.load());
+  if (filtering_status_) filtering_status_->publish_state(listening_.load() && serving_.load() && filtering_enabled_.load());
+  if (queries_sensor_) queries_sensor_->publish_state(queries_.load());
+  if (blocked_sensor_) blocked_sensor_->publish_state(blocked_.load());
+}
 
 void EspHole::set_reporting(uint32_t host, uint16_t port, const char *name) {
   report_host_ = host; report_port_ = port;
@@ -32,7 +50,7 @@ void EspHole::setup() {
     ESP_LOGE(TAG, "Could not create partition reporting task");
 }
 void EspHole::dump_config() {
-  ESP_LOGCONFIG(TAG, "ESP-Hole prototype: UDP port %u, one upstream request, 512-byte packets", port_);
+  ESP_LOGCONFIG(TAG, "ESP-Hole prototype: UDP and TCP port %u, bounded DNS packets", port_);
 }
 void EspHole::task_entry(void *arg) { static_cast<EspHole *>(arg)->run(); vTaskDelete(nullptr); }
 void EspHole::report_task_entry(void *arg) { static_cast<EspHole *>(arg)->report_loop(); vTaskDelete(nullptr); }
@@ -119,8 +137,8 @@ bool EspHole::send_report() {
   uint8_t update_state = update_state_.load();
   const char *update_status = update_state == 1 ? "updating" : update_state == 2 ? "error" : "idle";
   int used = report_listening_
-      ? snprintf(body, sizeof(body), "{\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"refresh_port\":%u,\"refresh_token\":\"%s\",\"can_update\":%s,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(report_listen_port_), report_token_, update_url_ ? "true" : "false")
-      : snprintf(body, sizeof(body), "{\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"partitions\":[", report_name_, digest_json, update_status);
+      ? snprintf(body, sizeof(body), "{\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"refresh_port\":%u,\"refresh_token\":\"%s\",\"can_update\":%s,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_), static_cast<unsigned>(report_listen_port_), report_token_, update_url_ ? "true" : "false")
+      : snprintf(body, sizeof(body), "{\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_));
   if (used < 0 || static_cast<size_t>(used) >= sizeof(body)) return false;
   unsigned count = 0;
   esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
@@ -171,6 +189,57 @@ bool EspHole::send_report() {
   if (ok) ok = !memcmp(response, "HTTP/1.0 204", 12) || !memcmp(response, "HTTP/1.1 204", 12);
   close(fd);
   return ok;
+}
+
+void EspHole::tcp_task_entry(void *arg) { static_cast<EspHole *>(arg)->tcp_loop(); vTaskDelete(nullptr); }
+TcpAction EspHole::tcp_query(void *context, uint8_t *packet, size_t &length, DnsQuery &parsed) {
+  auto *self = static_cast<EspHole *>(context);
+  if (!parse_query(packet, length, self->tcp_domain_, sizeof(self->tcp_domain_), parsed)) return TcpAction::DROP;
+  if (parsed.version) {
+    length = local_response(packet, parsed, 0, true);
+    return TcpAction::RESPOND;
+  }
+  ++self->queries_;
+  xSemaphoreTake(self->list_mutex_, portMAX_DELAY);
+  Match match = self->serving_ && self->filtering_enabled_.load()
+      ? self->stores_[self->active_].match(self->tcp_domain_) : Match::NO;
+  if (match == Match::ERROR) {
+    self->serving_ = false;
+    self->report_requested_.store(true);
+    ESP_LOGE(TAG, "List read failed; query dropped, future queries bypass filtering");
+  }
+  xSemaphoreGive(self->list_mutex_);
+  if (match == Match::ERROR) return TcpAction::DROP;
+  if (match == Match::YES) {
+    ++self->blocked_;
+    length = local_response(packet, parsed, 3);
+    return TcpAction::RESPOND;
+  }
+  return TcpAction::FORWARD;
+}
+void EspHole::tcp_loop() {
+  for (;;) {
+    int listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in local{}; local.sin_family = AF_INET; local.sin_port = htons(port_);
+    local.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (listener < 0 || bind(listener, reinterpret_cast<sockaddr *>(&local), sizeof(local)) < 0 ||
+        listen(listener, 2) < 0) {
+      if (listener >= 0) close(listener);
+      ESP_LOGW(TAG, "Cannot listen for DNS over TCP; retrying");
+      vTaskDelay(pdMS_TO_TICKS(5000));
+      continue;
+    }
+    for (;;) {
+      int client = accept(listener, nullptr, nullptr);
+      if (client < 0) {
+        if (errno == EINTR) continue;
+        break;
+      }
+      serve_tcp_client(client, upstream_, upstream_count_, 53, tcp_query_, tcp_response_, tcp_query, this);
+      close(client);
+    }
+    close(listener);
+  }
 }
 
 static int udp_socket() {
@@ -250,9 +319,12 @@ void EspHole::run() {
     ESP_LOGE(TAG, "Could not create update task");
   if (active_ >= 0) ESP_LOGI(TAG, "Validated %u domains (%u bytes)", (unsigned) stores_[active_].count(), (unsigned) stores_[active_].size());
   else ESP_LOGW(TAG, "No valid list; queries will be forwarded without filtering");
+  if (xTaskCreate(tcp_task_entry, "esphole_tcp", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS)
+    ESP_LOGE(TAG, "Could not create DNS TCP task");
   int listener = -1, upstream = -1;
   sockaddr_in client{}; socklen_t client_len = sizeof(client);
   size_t query_len = 0;
+  DnsQuery parsed;
   TickType_t started = 0;
   size_t next_upstream = 0;
   auto try_next_upstream = [&]() {
@@ -271,8 +343,8 @@ void EspHole::run() {
     return false;
   };
   auto send_failure = [&]() {
-    query_[2] = 0x80 | (query_[2] & 1); query_[3] = 0x02 | (query_[3] & 0x10);
-    sendto(listener, query_, query_len, 0, reinterpret_cast<sockaddr *>(&client), client_len);
+    size_t length = local_response(query_, parsed, 2);
+    sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
   };
   for (;;) {
     if (listener < 0) {
@@ -283,15 +355,30 @@ void EspHole::run() {
         listener = -1;
         vTaskDelay(pdMS_TO_TICKS(1000)); continue;
       }
+      listening_.store(true);
     }
     if (upstream < 0) {
       client_len = sizeof(client);
       int n = recvfrom(listener, query_, sizeof(query_), 0, reinterpret_cast<sockaddr *>(&client), &client_len);
+      if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        close(listener); listener = -1; listening_.store(false);
+        continue;
+      }
       if (n > 0) {
         query_len = static_cast<size_t>(n);
-        if (question(query_, query_len, domain_, sizeof(domain_))) {
+        if (parse_query(query_, query_len, domain_, sizeof(domain_), parsed)) {
+          if (parsed.version) {
+            size_t length = local_response(query_, parsed, 0, true);
+            sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
+            continue;
+          }
+          if (parsed.opt_offset) {
+            query_[parsed.opt_offset + 3] = parsed.udp_size >> 8;
+            query_[parsed.opt_offset + 4] = parsed.udp_size & 0xff;
+          }
+          ++queries_;
           xSemaphoreTake(list_mutex_, portMAX_DELAY);
-          Match match = serving_ ? stores_[active_].match(domain_) : Match::NO;
+          Match match = serving_ && filtering_enabled_.load() ? stores_[active_].match(domain_) : Match::NO;
           if (match == Match::ERROR) {
             serving_ = false;
             report_requested_.store(true);
@@ -299,8 +386,9 @@ void EspHole::run() {
           }
           xSemaphoreGive(list_mutex_);
           if (match == Match::YES) {
-            query_[2] = 0x80 | (query_[2] & 1); query_[3] = 0x03 | (query_[3] & 0x10);
-            sendto(listener, query_, query_len, 0, reinterpret_cast<sockaddr *>(&client), client_len);
+            ++blocked_;
+            size_t length = local_response(query_, parsed, 3);
+            sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
           } else if (match == Match::NO) {
             next_upstream = 0;
             if (!try_next_upstream()) send_failure();
@@ -309,9 +397,7 @@ void EspHole::run() {
       }
     } else {
       int n = recv(upstream, response_, sizeof(response_), 0);
-      bool complete = n >= 12 && n <= 512 && response_[0] == query_[0] && response_[1] == query_[1] &&
-                      (response_[2] & 0x80) && response_[4] == 0 && response_[5] == 1 &&
-                      static_cast<size_t>(n) >= query_len && !memcmp(response_ + 12, query_ + 12, query_len - 12);
+      bool complete = n >= 0 && matches_response(response_, static_cast<size_t>(n), query_, parsed);
       bool expired = (xTaskGetTickCount() - started) >= pdMS_TO_TICKS(TIMEOUT_MS);
       bool failed = n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
       if (complete || expired || failed) {

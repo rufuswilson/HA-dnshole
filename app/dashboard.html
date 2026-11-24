@@ -69,6 +69,10 @@
     .device-card summary { padding:0; font-weight:500; }
     .device-card details ul { margin:8px 0 0; padding-left:20px; overflow-wrap:anywhere; }
     .device-last-seen { color:var(--muted); font-size:12px; margin:10px 0 0; }
+    .test-form { padding:20px; display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
+    .test-form label { display:grid; gap:5px; flex:1 1 200px; font-weight:650; font-size:13px; }
+    .test-form input, .test-form select { width:100%; min-height:44px; border:1px solid var(--line); border-radius:10px; padding:8px 12px; background:var(--surface); color:var(--text); font:inherit; }
+    .test-result { flex-basis:100%; margin:0; overflow-wrap:anywhere; }
     h2 { font-size:17px; letter-spacing:-.02em; margin:0; }
     .caption { color:var(--muted); font-size:12px; }
     .source-list { list-style:none; margin:0; padding:0; }
@@ -114,6 +118,16 @@
     <div class="section-heading"><h2>Devices</h2><div class="device-actions"><button class="theme device-refresh" id="refresh-devices" type="button">Refresh device list</button><button class="theme device-refresh" id="update-devices" type="button">Update all</button></div></div>
     <ul class="device-list" id="nodes"></ul><p class="card empty" id="nodes-empty">No device reports received yet.</p>
     <p class="footer">Devices send reports periodically. Refresh asks compatible devices to report now; updating asks them to check the published list. Requests do not guarantee a response. Reports can become stale. Size fit does not guarantee an update: nodes must verify capacity and artifact integrity themselves.</p><p class="caption" id="device-refresh-status" role="status" aria-live="polite"></p>
+  </section>
+  <section>
+    <div class="section-heading"><h2>Test a domain</h2></div>
+    <form class="card test-form" id="test-form">
+      <label>Device<select id="test-device" required><option value="">Select a device</option></select></label>
+      <label>Domain<input id="test-domain" type="text" placeholder="example.com" maxlength="254" required></label>
+      <button class="refresh" id="test-submit" type="submit">Test domain</button>
+      <p class="test-result" id="test-result" role="status" aria-live="polite"></p>
+    </form>
+    <p class="footer">Sends an A query to the selected device. NXDOMAIN can also come from upstream, so it does not by itself prove the domain is blocked.</p>
   </section>
   <section>
     <div class="section-heading"><h2>Sources</h2></div>
@@ -178,6 +192,13 @@
     $('updated').textContent = date && !Number.isNaN(date.getTime()) ? date.toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'}) : 'Not recorded';
     $('version').textContent = m ? m.version : '\u2014'; $('digest').textContent = m ? m.sha256 : '\u2014'; $('url').textContent = m ? m.url : '\u2014';
     const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+    const select = $('test-device'), selected = select.value;
+    select.replaceChildren();
+    const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Select a device'; select.append(placeholder);
+    for (const node of nodes.filter(node => node.can_test)) {
+      const option = document.createElement('option'); option.value = node.node; option.textContent = node.node; select.append(option);
+    }
+    select.value = nodes.some(node => node.can_test && node.node === selected) ? selected : '';
     const nodeList = $('nodes');
     const expanded = new Set(Array.from(nodeList.querySelectorAll('details[open]'), item => item.dataset.node));
     nodeList.replaceChildren();
@@ -280,6 +301,21 @@
     finally { button.disabled = false; }
   }
   $('refresh-devices').addEventListener('click', () => requestDevices('refresh-devices', 'refresh-devices', 'a report'));
+  $('test-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = $('test-submit'), result = $('test-result');
+    const node = $('test-device').value, domain = $('test-domain').value.trim();
+    if (!node || !domain) { result.textContent = 'Select a device and enter a domain.'; return; }
+    button.disabled = true; result.textContent = 'Testing ' + domain + ' on ' + node + '...';
+    try {
+      const response = await fetch(endpoint('test-domain'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({node, domain})});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Test failed');
+      const codes = {0:'NOERROR', 1:'FORMERR', 2:'SERVFAIL', 3:'NXDOMAIN', 4:'NOTIMP', 5:'REFUSED'};
+      result.textContent = node + ' returned ' + (codes[data.rcode] || 'DNS code ' + data.rcode) + ' for ' + data.domain + ', with ' + data.answers + ' answer(s)' + (data.truncated ? ' (response truncated).' : '.');
+    } catch (error) { result.textContent = error.message || 'Could not test the domain.'; }
+    finally { button.disabled = false; }
+  });
   $('update-devices').addEventListener('click', () => requestDevices('update-devices', 'update-devices', 'a list check'));
   $('refresh').addEventListener('click', async () => {
     sending = true; updateButton();

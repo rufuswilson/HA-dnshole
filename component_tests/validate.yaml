@@ -16,11 +16,22 @@ esp32:
 wifi:
   ssid: test-network
   password: test-password
+api:
 external_components:
   - source:
       type: local
       path: ../components
 esp_hole:
+  status_dns:
+    name: DNS UDP Listener Running
+  status_filtering:
+    name: DNS Blocking Operational
+  queries_received:
+    name: DNS Queries Received
+  queries_blocked:
+    name: DNS Queries Blocked
+  filtering:
+    name: Block Listed Domains
   upstream:
     - 192.168.1.1
     - 1.1.1.1

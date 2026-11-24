@@ -22,7 +22,7 @@ const requests = [];
 let fail = false;
 const context = {
   document, location: {pathname: '/ingress/token/'}, localStorage: {getItem() {}, setItem() {}},
-  fetch: async (url, options) => { requests.push({url, options}); return {ok: !fail, json: async () => options.method === 'POST' ? {requested: 1, unsupported: 1, failed: 0} : data}; },
+  fetch: async (url, options) => { requests.push({url, options}); return {ok: !fail, json: async () => url.endsWith('/test-domain') ? {domain:'example.com', rcode:3, answers:0, truncated:false} : options.method === 'POST' ? {requested: 1, unsupported: 1, failed: 0} : data}; },
   setTimeout() { return 1; }, clearTimeout() {}, console,
 };
 const html = fs.readFileSync(path.join(__dirname, '..', 'dashboard.html'), 'utf8');
@@ -67,6 +67,12 @@ vm.runInNewContext(script, context);
   assert.match(versionBadge(rows[1]).title, /obsolete/);
   assert.equal(versionBadge(rows[2]).dataset.state, 'unknown');
   assert.equal(versionBadge(rows[2]).disabled, true);
+  elements.get('test-device').value = 'old';
+  document.getElementById('test-domain').value = 'example.com';
+  await elements.get('test-form').listeners.submit({preventDefault() {}});
+  const testRequest = requests.find(request => request.url.endsWith('/test-domain'));
+  assert.equal(JSON.parse(testRequest.options.body).node, 'old');
+  assert.match(elements.get('test-result').textContent, /NXDOMAIN for example.com/);
   await versionBadge(rows[1]).listeners.click();
   const targeted = requests.find(request => request.url.endsWith('/update-device'));
   assert.equal(targeted.options.method, 'POST');

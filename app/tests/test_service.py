@@ -17,12 +17,47 @@ import sync_display
 
 
 class ContractTests(unittest.TestCase):
+    def test_domain_query_and_admin_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as dns:
+            dns.bind(("127.0.0.1", 0))
+            dns.settimeout(3)
+            g = service.Generator({}, tmp)
+            g.record_node({"node": "device", "dns_port": dns.getsockname()[1], "partitions": []}, "127.0.0.1")
+            with self.assertRaises(ValueError):
+                g.record_node({"node": "no-port", "partitions": []}, "127.0.0.1")
+            self.assertNotIn("dns_endpoint", g.node_status()[0])
+            server = service.ThreadingHTTPServer(("127.0.0.1", 0), service.handler(g, True))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            def answer():
+                packet, peer = dns.recvfrom(1024)
+                dns.sendto(packet[:2] + struct.pack("!HHHHH", 0x8183, 1, 0, 0, 0) + packet[12:], peer)
+            responder = threading.Thread(target=answer, daemon=True)
+            responder.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/ingress/test-domain"
+                request = lambda data: Request(url, data=json.dumps(data).encode(), method="POST")
+                with urlopen(request({"node": "device", "domain": "Example.COM."})) as response:
+                    self.assertEqual(json.load(response), {"domain": "example.com", "rcode": 3, "answers": 0, "truncated": False})
+                for data in ({"node": "device", "domain": "*.example.com"}, {"node": "missing", "domain": "example.com"}):
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(request(data))
+                    self.assertEqual(error.exception.code, 400)
+                g.nodes["device"]["received"] -= 901
+                self.assertFalse(next(n for n in g.node_status() if n["node"] == "device")["can_test"])
+                with self.assertRaises(ValueError):
+                    g.test_domain("device", "example.com")
+                with self.assertRaises(ValueError):
+                    g.record_node({"node": "bad", "dns_port": 0, "partitions": []}, "127.0.0.1")
+            finally:
+                responder.join(); server.shutdown(); server.server_close(); thread.join()
+
     def test_partition_reports_and_feasibility(self):
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator({}, tmp)
             g.manifest = {"size": 100}
             def report(name, size):
-                return {"node": name, "partitions": [{"name": "esphole", "type": 1,
+                return {"node": name, "dns_port": 53, "partitions": [{"name": "esphole", "type": 1,
                         "subtype": 64, "offset": 65536, "size": size}]}
             g.record_node(report("small", 99))
             g.record_node(report("exact", 100))
@@ -33,16 +68,16 @@ class ContractTests(unittest.TestCase):
             g.manifest = {"size": service.blocklist_format.MAX_BLOB_SIZE + 1}
             self.assertFalse({entry["node"]: entry for entry in g.node_status()}["large"]["fits"])
             g.manifest = {"size": 100}
-            g.record_node({"node": "missing", "partitions": []})
+            g.record_node({"node": "missing", "dns_port": 53, "partitions": []})
             self.assertIsNone({entry["node"]: entry for entry in g.node_status()}["missing"]["fits"])
             g.nodes["small"]["received"] -= 901
             self.assertIsNone({entry["node"]: entry for entry in g.node_status()}["small"]["fits"])
             g.manifest = None
             self.assertIsNone(g.node_status()[0]["fits"])
-            for invalid in ({"node": "<unsafe>", "partitions": []},
-                            {"node": "node", "partitions": [{"name": "x"}]},
-                            {"node": "node", "partitions": report("node", 0)["partitions"]},
-                            {"node": "node", "partitions": [report("node", 1)["partitions"][0]] * 33}):
+            for invalid in ({"node": "<unsafe>", "dns_port": 53, "partitions": []},
+                            {"node": "node", "dns_port": 53, "partitions": [{"name": "x"}]},
+                            {"node": "node", "dns_port": 53, "partitions": report("node", 0)["partitions"]},
+                            {"node": "node", "dns_port": 53, "partitions": [report("node", 1)["partitions"][0]] * 33}):
                 with self.assertRaises(ValueError):
                     g.record_node(invalid)
 
@@ -52,9 +87,9 @@ class ContractTests(unittest.TestCase):
             g.manifest = {"size": 100}
             def part(name, size, kind=1):
                 return {"name": name, "type": kind, "subtype": 64, "offset": 65536, "size": size}
-            g.record_node({"node": "one", "partitions": [part("esphole_a", 120), part("esphole_app", 1, 0)]})
-            g.record_node({"node": "two", "partitions": [part("esphole_a", 200), part("esphole_b", 90)]})
-            g.record_node({"node": "many", "partitions": [part("esphole_a", 200), part("esphole_b", 200), part("esphole_c", 200)]})
+            g.record_node({"node": "one", "dns_port": 53, "partitions": [part("esphole_a", 120), part("esphole_app", 1, 0)]})
+            g.record_node({"node": "two", "dns_port": 53, "partitions": [part("esphole_a", 200), part("esphole_b", 90)]})
+            g.record_node({"node": "many", "dns_port": 53, "partitions": [part("esphole_a", 200), part("esphole_b", 200), part("esphole_c", 200)]})
             statuses = {n["node"]: n for n in g.node_status()}
             self.assertEqual(statuses["one"]["capacity"], 120)
             self.assertTrue(statuses["one"]["fits"])
@@ -71,7 +106,7 @@ class ContractTests(unittest.TestCase):
             thread.start()
             try:
                 url = f"http://127.0.0.1:{server.server_port}/node-report"
-                body = json.dumps({"node": "esp-a", "partitions": [{"name": "esphole", "type": 1,
+                body = json.dumps({"node": "esp-a", "dns_port": 53, "partitions": [{"name": "esphole", "type": 1,
                                    "subtype": 64, "offset": 65536, "size": 65536}]}).encode()
                 with urlopen(Request(url, data=body, method="POST")) as response:
                     self.assertEqual(response.status, 204)
@@ -89,9 +124,9 @@ class ContractTests(unittest.TestCase):
             current, old = "ab" * 32, "cd" * 32
             g.manifest = {"size": 100, "sha256": current}
             for name, digest in (("current", current), ("old", old), ("stale", current), ("none", None)):
-                g.record_node({"node": name, "partitions": [], "list_sha256": digest})
-            g.record_node({"node": "legacy", "partitions": []})
-            g.record_node({"node": "busy", "partitions": [], "list_sha256": current, "update_state": "updating"})
+                g.record_node({"node": name, "dns_port": 53, "partitions": [], "list_sha256": digest})
+            g.record_node({"node": "legacy", "dns_port": 53, "partitions": []})
+            g.record_node({"node": "busy", "dns_port": 53, "partitions": [], "list_sha256": current, "update_state": "updating"})
             g.nodes["stale"]["received"] -= 901
             nodes = {node["node"]: node for node in g.node_status()}
             self.assertEqual(nodes["current"]["list_status"], "current")
@@ -103,21 +138,21 @@ class ContractTests(unittest.TestCase):
             g.manifest = None
             self.assertEqual(next(n for n in g.node_status() if n["node"] == "current")["list_status"], "unknown")
             with self.assertRaises(ValueError):
-                g.record_node({"node": "bad", "partitions": [], "update_state": "working"})
+                g.record_node({"node": "bad", "dns_port": 53, "partitions": [], "update_state": "working"})
             for invalid in ("x" * 64, "A" * 64, "aa", 42):
                 with self.assertRaises(ValueError):
-                    g.record_node({"node": "bad", "partitions": [], "list_sha256": invalid})
+                    g.record_node({"node": "bad", "dns_port": 53, "partitions": [], "list_sha256": invalid})
 
     def test_on_demand_device_requests(self):
         with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as listener:
             listener.bind(("127.0.0.1", 0))
             listener.settimeout(2)
             token = "ab" * 16
-            report = {"node": "new", "partitions": [], "refresh_port": listener.getsockname()[1],
+            report = {"node": "new", "dns_port": 53, "partitions": [], "refresh_port": listener.getsockname()[1],
                       "refresh_token": token, "can_update": True}
             g = service.Generator({}, tmp)
             g.record_node(report, "127.0.0.1")
-            g.record_node({"node": "old", "partitions": []}, "127.0.0.1")
+            g.record_node({"node": "old", "dns_port": 53, "partitions": []}, "127.0.0.1")
             self.assertEqual(g.request_node_reports(), {"requested": 1, "failed": 0, "unsupported": 1})
             self.assertEqual(listener.recv(100), ("ESPHOLE_REPORT_V1 " + token).encode())
             self.assertEqual(g.request_node_reports(update=True), {"requested": 1, "failed": 0, "unsupported": 1})
@@ -151,7 +186,7 @@ class ContractTests(unittest.TestCase):
                 thread.start()
             try:
                 token = "01" * 16
-                report = {"node": "node", "partitions": [], "refresh_port": listener.getsockname()[1],
+                report = {"node": "node", "dns_port": 53, "partitions": [], "refresh_port": listener.getsockname()[1],
                           "refresh_token": token, "can_update": True}
                 report_url = f"http://127.0.0.1:{server.server_port}/node-report"
                 with urlopen(Request(report_url, data=json.dumps(report).encode(), method="POST")) as response:
@@ -177,19 +212,13 @@ class ContractTests(unittest.TestCase):
                 for thread in threads:
                     thread.join()
 
-    def test_old_firmware_reports_are_accepted_and_ignored(self):
+    def test_unknown_report_fields_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator({}, tmp)
-            parts = [{"name": "app0", "type": 0, "subtype": 16, "offset": 65536, "size": 1000},
-                     {"name": "esphole", "type": 1, "subtype": 64, "offset": 69632, "size": 2000}]
-            g.record_node({"node": "legacy", "partitions": parts})
-            self.assertNotIn("firmware", g.node_status()[0])
-            g.record_node({"node": "new", "partitions": parts, "firmware": {"partition": "app0", "size": 920}})
-            node = {n["node"]: n for n in g.node_status()}["new"]
-            self.assertNotIn("firmware", node)
-            self.assertEqual(node["capacity"], 2000)
+            with self.assertRaises(ValueError):
+                g.record_node({"node": "node", "partitions": [], "dns_port": 53, "firmware": {}})
 
-    def test_catalog_sources_are_selected_and_old_config_is_preserved(self):
+    def test_catalog_sources_are_selected(self):
         config = {"hagezi": {"multi_list": "Pro"},
                   "sources": [{"url": "https://example.com/custom", "required": False}]}
         sources = service.configured_sources(config)
@@ -198,8 +227,6 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(len(service.configured_sources({"sources": config["sources"]})), 1)
         with self.assertRaises(ValueError):
             service.configured_sources({"hagezi": {"unknown": True}})
-        with self.assertRaisesRegex(ValueError, "no longer supported"):
-            service.configured_sources({"blocklist_project": {"ads": True}})
 
     def test_selected_catalog_sources_and_failure_retention(self):
         config = {"advertised_url": "http://192.168.1.2:8080", "hagezi": {"multi_list": "Pro", "threat_list": "Mini"}}

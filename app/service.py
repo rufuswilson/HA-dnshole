@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from datetime import datetime, timezone
 import re
+import secrets
 import socket
 import ssl
 import struct
@@ -79,8 +80,6 @@ def build_blob(lines, allowlist):
 
 def configured_sources(config):
     sources = []
-    if any((config.get("blocklist_project") or {}).values()):
-        raise ValueError("Block List Project presets are no longer supported; update the source configuration")
     for provider, definition in CATALOGS.items():
         catalog = definition["lists"]
         selected = config.get(provider, {}) or {}
@@ -171,8 +170,11 @@ class Generator:
         self.restore()
 
     def record_node(self, report, peer=None):
-        if not isinstance(report, dict) or not {"node", "partitions"} <= set(report) or set(report) - {"node", "partitions", "firmware", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state"}:
+        if not isinstance(report, dict) or not {"node", "partitions", "dns_port"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state", "dns_port"}:
             raise ValueError("invalid node report")
+        dns_port = report.get("dns_port")
+        if type(dns_port) is not int or not 1 <= dns_port <= 65535:
+            raise ValueError("invalid DNS port")
         node, partitions = report["node"], report["partitions"]
         update_state = report.get("update_state")
         if update_state is not None and update_state not in ("idle", "updating", "error"):
@@ -212,13 +214,13 @@ class Generator:
                 raise ValueError("invalid partition bounds")
             clean.append(dict(part))
             names.add(name)
-        # Older component builds may still include firmware metadata; ignore it.
         with self.nodes_lock:
             if node not in self.nodes and len(self.nodes) >= 64:
                 raise ValueError("node report limit reached")
             self.nodes[node] = {"node": node, "partitions": clean,
                                 "last_seen": datetime.now(timezone.utc).isoformat(),
                                 "received": time.monotonic(),
+                                "dns_endpoint": (str(address), dns_port) if address else None,
                                 "refresh_endpoint": (str(address), refresh_port, refresh_token) if address and refresh_port else None,
                                 "update_supported": bool(report.get("can_update", False)),
                                 "list_sha256": digest, "update_state": update_state}
@@ -232,6 +234,7 @@ class Generator:
             nodes = [dict(node) for node in self.nodes.values()]
         for node in nodes:
             node["stale"] = now - node.pop("received") > 900
+            node["can_test"] = bool(node.pop("dns_endpoint")) and not node["stale"]
             if node["stale"]:
                 node["update_state"] = None
             digest = node.get("list_sha256")
@@ -246,6 +249,32 @@ class Generator:
             node["fits"] = (size <= min(node["capacity"], blocklist_format.MAX_BLOB_SIZE) if size is not None and node["capacity"] is not None
                             and not node["stale"] else None)
         return sorted(nodes, key=lambda node: node["node"])
+
+    def test_domain(self, node_name, domain):
+        if not isinstance(domain, str) or len(domain) > 254 or domain.startswith("*."):
+            raise ValueError("Enter a valid domain name")
+        name = normalize(domain)
+        if not name:
+            raise ValueError("Enter a valid ASCII domain name")
+        with self.nodes_lock:
+            node = self.nodes.get(node_name)
+            endpoint = node.get("dns_endpoint") if node and time.monotonic() - node["received"] <= 900 else None
+        if not endpoint:
+            raise ValueError("Device is unavailable or its report is stale")
+        ident = secrets.randbits(16)
+        question = b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split(".")) + b"\0" + struct.pack("!HH", 1, 1)
+        packet = struct.pack("!HHHHHH", ident, 0x0100, 1, 0, 0, 0) + question
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(15)
+            sock.connect(endpoint)
+            sock.send(packet)
+            reply = sock.recv(65535)
+        if len(reply) < 12 + len(question):
+            raise ValueError("Invalid DNS response")
+        rid, flags, qd, answers, _, _ = struct.unpack("!HHHHHH", reply[:12])
+        if rid != ident or not flags & 0x8000 or flags & 0x7800 or qd != 1 or reply[12:12 + len(question)].lower() != question.lower():
+            raise ValueError("DNS response did not match the query")
+        return {"domain": name, "rcode": flags & 15, "answers": answers, "truncated": bool(flags & 0x0200)}
 
     def request_node_reports(self, update=False, node_name=None):
         with self.nodes_lock:
@@ -408,6 +437,26 @@ def handler(generator, admin=False):
                 except (ValueError, UnicodeError, OSError, RecursionError):
                     return self.send(400, b"Invalid report", "text/plain")
                 return self.send(204, b"", "text/plain")
+            if admin and self.path.split("?")[0].endswith("/test-domain"):
+                try:
+                    raw_length = self.headers.get("Content-Length", "")
+                    if (self.headers.get("Transfer-Encoding") is not None or not raw_length.isascii() or
+                            not raw_length.isdecimal() or not 1 <= int(raw_length) <= 1024):
+                        raise ValueError("Invalid request")
+                    self.connection.settimeout(3)
+                    body = self.rfile.read(int(raw_length))
+                    if len(body) != int(raw_length):
+                        raise ValueError("Incomplete request")
+                    request = json.loads(body)
+                    if (not isinstance(request, dict) or set(request) != {"node", "domain"} or
+                            not isinstance(request["node"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", request["node"])):
+                        raise ValueError("Invalid request")
+                    result = generator.test_domain(request["node"], request["domain"])
+                    return self.send(200, json.dumps(result).encode(), "application/json")
+                except (ValueError, UnicodeError, RecursionError) as exc:
+                    return self.send(400, json.dumps({"error": str(exc)}).encode(), "application/json")
+                except OSError:
+                    return self.send(502, b'{"error":"Device did not respond to the DNS query"}', "application/json")
             if admin and self.path.split("?")[0].endswith("/update-device"):
                 try:
                     raw_length = self.headers.get("Content-Length", "")
