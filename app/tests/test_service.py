@@ -46,6 +46,23 @@ class ContractTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     g.record_node(invalid)
 
+    def test_partition_prefix_capacity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            g.manifest = {"size": 100}
+            def part(name, size, kind=1):
+                return {"name": name, "type": kind, "subtype": 64, "offset": 65536, "size": size}
+            g.record_node({"node": "one", "partitions": [part("esphole_a", 120), part("esphole_app", 1, 0)]})
+            g.record_node({"node": "two", "partitions": [part("esphole_a", 200), part("esphole_b", 90)]})
+            g.record_node({"node": "many", "partitions": [part("esphole_a", 200), part("esphole_b", 200), part("esphole_c", 200)]})
+            statuses = {n["node"]: n for n in g.node_status()}
+            self.assertEqual(statuses["one"]["capacity"], 120)
+            self.assertTrue(statuses["one"]["fits"])
+            self.assertEqual(statuses["two"]["capacity"], 90)
+            self.assertFalse(statuses["two"]["fits"])
+            self.assertIsNone(statuses["many"]["capacity"])
+            self.assertIsNone(statuses["many"]["fits"])
+
     def test_partition_report_endpoint(self):
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator({}, tmp)

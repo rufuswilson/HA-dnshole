@@ -207,8 +207,8 @@ class Generator:
             nodes = [dict(node) for node in self.nodes.values()]
         for node in nodes:
             node["stale"] = now - node.pop("received") > 900
-            slots = [p["size"] for p in node["partitions"] if p["name"] == "esphole" and p["type"] == 1]
-            node["capacity"] = slots[0] if len(slots) == 1 else None
+            slots = [p["size"] for p in node["partitions"] if p["name"].startswith("esphole") and p["type"] == 1]
+            node["capacity"] = min(slots) if 1 <= len(slots) <= 2 else None
             node["fits"] = (size <= min(node["capacity"], blocklist_format.MAX_BLOB_SIZE) if size is not None and node["capacity"] is not None
                             and not node["stale"] else None)
         return sorted(nodes, key=lambda node: node["node"])

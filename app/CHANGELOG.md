@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add experimental list updates that discover one or two `esphole*` data partitions and validate downloads before activation. With two partitions, failed updates retain the previous list; a single partition is overwritten in place.
+- Calculate reported list capacity from the smallest matching partition when one or two `esphole*` data partitions are present.
+
 ## 0.3.6
 
 - Remove firmware-size reporting and its dashboard indicator.

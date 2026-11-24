@@ -32,6 +32,13 @@ def validate_test_domains(value):
     return value
 
 
+def update_url(value):
+    value = cv.url(value)
+    if not value.startswith('http://') or len(value) >= 256:
+        raise cv.Invalid('update_url must be an HTTP URL shorter than 256 characters')
+    return value
+
+
 def node_name(value):
     value = cv.string_strict(value)
     if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,31}', value):
@@ -42,8 +49,9 @@ def node_name(value):
 CONFIG_SCHEMA = cv.All(
     cv.Schema({
         cv.GenerateID(): cv.declare_id(EspHole),
-        cv.Required('upstream'): upstream,
+        cv.Required('upstream'): cv.All(cv.ensure_list(upstream), cv.Length(min=1, max=4)),
         cv.Optional('port', default=53): cv.port,
+        cv.Optional('update_url'): update_url,
         cv.Optional('test_domains'): cv.All(cv.ensure_list(cv.string_strict), validate_test_domains),
         cv.Optional('reporting'): cv.Schema({
             cv.Required('host'): upstream,
@@ -59,8 +67,11 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
-    cg.add(var.set_upstream(config['upstream']))
+    for address in config['upstream']:
+        cg.add(var.add_upstream(address))
     cg.add(var.set_port(config['port']))
+    if 'update_url' in config:
+        cg.add(var.set_update_url(config['update_url']))
     if 'reporting' in config:
         report = config['reporting']
         cg.add(var.set_reporting(report['host'], report['port'], report['node']))

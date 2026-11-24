@@ -30,7 +30,7 @@ The provisional limits are 14 MiB (14,680,064 bytes) for the whole blob, includi
 
 Reject malformed headers, unsupported versions, integer overflows, inconsistent counts or sizes, out-of-range/non-increasing offsets, truncated records, invalid prefixes, empty suffixes, noncanonical names, duplicates, unsorted names and extra bytes. Enforce limits before allocating or writing. The generator validates its output and validates saved artifacts before restoring them.
 
-The future node must download into an inactive slot with a length limit and timeouts, compute SHA-256 over exactly the advertised bytes, validate the complete persisted blob, and atomically activate it only after success. Retain the previous valid slot on errors or interruption. SHA-256 detects corruption against the manifest; the current HTTP distribution does not authenticate the publisher.
+The experimental node updater uses a length limit and timeouts, computes SHA-256 over exactly the advertised persisted bytes, validates the complete blob, and activates it only after success. With two slots it downloads into the inactive slot and retains the previous valid list on errors or interruption. With only one slot it overwrites the list in place; filtering is unavailable while writing and may remain unavailable after a failure or interruption. SHA-256 detects corruption against the manifest; the current HTTP distribution does not authenticate the publisher.
 
 ## Optional partition reports
 
@@ -38,7 +38,7 @@ An opt-in node sends `POST /node-report` to the generator's LAN port with a JSON
 
 The generator accepts and ignores the `firmware` field sent by older component builds.
 
-The dashboard compares the current artifact size with the reported data partition named `esphole`, capped at the format's 14 MiB blob limit. Missing or stale reports and absent manifests have an unknown fit. This reports only a size comparison, not the availability of an inactive slot, successful update, authentication, validity of the list or the node's current status. The component currently has no list downloader. A future updater must independently enforce the actual inactive-slot size, download limit and format constraints before writing; the dashboard report must never authorize an update.
+The dashboard compares the current artifact size with the smallest reported data partition whose name starts with `esphole`, when there are one or two such partitions, capped at the format's 14 MiB blob limit. Missing or stale reports, absent manifests and reports with zero or more than two matching partitions have an unknown fit. This reports only a size comparison, not the availability of an inactive slot, successful update, authentication, validity of the list or the node's current status. The component updater independently enforces the actual target-slot size, download limit and format constraints; the dashboard report never authorizes an update.
 
 ## Example
 

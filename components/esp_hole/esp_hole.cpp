@@ -122,7 +122,7 @@ static int udp_socket() {
 bool EspHole::seed_empty_partition(const esp_partition_t *partition) {
   if (!seed_ || seed_size_ < 20 || seed_size_ > SEED_MAX_SIZE || !partition ||
       partition->size != SEED_PARTITION_SIZE || partition->encrypted) {
-    ESP_LOGW(TAG, "Test seed requires an unencrypted 64 KiB esphole partition");
+    ESP_LOGW(TAG, "Test seed requires an unencrypted 64 KiB esphole* partition");
     return false;
   }
   uint8_t buffer[256];
@@ -155,16 +155,61 @@ bool EspHole::seed_empty_partition(const esp_partition_t *partition) {
   return true;
 }
 void EspHole::run() {
-  const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "esphole");
-  reader_.set(partition);
-  bool has_list = partition && store_.validate();
-  if (!has_list && seed_ && seed_empty_partition(partition)) has_list = store_.validate();
-  if (has_list) ESP_LOGI(TAG, "Validated %u domains (%u bytes)", (unsigned) store_.count(), (unsigned) store_.size());
+  unsigned matching = 0;
+  esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, nullptr);
+  while (it) {
+    const esp_partition_t *part = esp_partition_get(it);
+    if (part && strncmp(part->label, "esphole", 7) == 0) {
+      ++matching;
+      // Sort by label so partition-table order does not change slot selection.
+      if (!slots_[0] || strcmp(part->label, slots_[0]->label) < 0) {
+        slots_[1] = slots_[0]; slots_[0] = part;
+      } else if (!slots_[1] || strcmp(part->label, slots_[1]->label) < 0) slots_[1] = part;
+    }
+    it = esp_partition_next(it);
+  }
+  if (matching > 2) {
+    ESP_LOGE(TAG, "Found more than two esphole* data partitions; list storage disabled");
+    slots_[0] = slots_[1] = nullptr;
+  }
+  const esp_partition_t *partition = slots_[0];
+  if (slots_[0]) ESP_LOGI(TAG, "List slot 0: %s", slots_[0]->label);
+  if (slots_[1]) ESP_LOGI(TAG, "List slot 1: %s", slots_[1]->label);
+  readers_[0].set(slots_[0]); readers_[1].set(slots_[1]);
+  list_mutex_ = xSemaphoreCreateMutex();
+  if (!list_mutex_) { ESP_LOGE(TAG, "Cannot create list mutex"); return; }
+  if (!load_active()) {
+    if (seed_ && seed_empty_partition(partition) && stores_[0].validate()) active_ = 0;
+  }
+  serving_ = active_ >= 0;
+  if (update_url_ && xTaskCreate(update_task_entry, "esphole_update", 12288, this, 1, nullptr) != pdPASS)
+    ESP_LOGE(TAG, "Could not create update task");
+  if (active_ >= 0) ESP_LOGI(TAG, "Validated %u domains (%u bytes)", (unsigned) stores_[active_].count(), (unsigned) stores_[active_].size());
   else ESP_LOGW(TAG, "No valid list; queries will be forwarded without filtering");
   int listener = -1, upstream = -1;
   sockaddr_in client{}; socklen_t client_len = sizeof(client);
   size_t query_len = 0;
   TickType_t started = 0;
+  size_t next_upstream = 0;
+  auto try_next_upstream = [&]() {
+    while (next_upstream < upstream_count_) {
+      upstream = udp_socket();
+      sockaddr_in remote{}; remote.sin_family = AF_INET; remote.sin_port = htons(53);
+      remote.sin_addr.s_addr = htonl(upstream_[next_upstream++]);
+      if (upstream >= 0 && connect(upstream, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) == 0 &&
+          send(upstream, query_, query_len, 0) == static_cast<int>(query_len)) {
+        started = xTaskGetTickCount();
+        return true;
+      }
+      if (upstream >= 0) close(upstream);
+      upstream = -1;
+    }
+    return false;
+  };
+  auto send_failure = [&]() {
+    query_[2] = 0x80 | (query_[2] & 1); query_[3] = 0x02 | (query_[3] & 0x10);
+    sendto(listener, query_, query_len, 0, reinterpret_cast<sockaddr *>(&client), client_len);
+  };
   for (;;) {
     if (listener < 0) {
       listener = udp_socket();
@@ -181,23 +226,19 @@ void EspHole::run() {
       if (n > 0) {
         query_len = static_cast<size_t>(n);
         if (question(query_, query_len, domain_, sizeof(domain_))) {
-          Match match = has_list ? store_.match(domain_) : Match::NO;
+          xSemaphoreTake(list_mutex_, portMAX_DELAY);
+          Match match = serving_ ? stores_[active_].match(domain_) : Match::NO;
           if (match == Match::ERROR) {
-            has_list = false;
+            serving_ = false;
             ESP_LOGE(TAG, "List read failed; query dropped, future queries bypass filtering");
-          } else if (match == Match::YES) {
+          }
+          xSemaphoreGive(list_mutex_);
+          if (match == Match::YES) {
             query_[2] = 0x80 | (query_[2] & 1); query_[3] = 0x03 | (query_[3] & 0x10);
             sendto(listener, query_, query_len, 0, reinterpret_cast<sockaddr *>(&client), client_len);
-          } else {
-            upstream = udp_socket();
-            sockaddr_in remote{}; remote.sin_family = AF_INET; remote.sin_port = htons(53); remote.sin_addr.s_addr = htonl(upstream_);
-            if (upstream < 0 || connect(upstream, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) < 0 ||
-                send(upstream, query_, query_len, 0) != static_cast<int>(query_len)) {
-              if (upstream >= 0) close(upstream);
-              upstream = -1;
-              query_[2] = 0x80 | (query_[2] & 1); query_[3] = 0x02 | (query_[3] & 0x10);
-              sendto(listener, query_, query_len, 0, reinterpret_cast<sockaddr *>(&client), client_len);
-            } else started = xTaskGetTickCount();
+          } else if (match == Match::NO) {
+            next_upstream = 0;
+            if (!try_next_upstream()) send_failure();
           }
         }
       }
@@ -207,13 +248,11 @@ void EspHole::run() {
                       (response_[2] & 0x80) && response_[4] == 0 && response_[5] == 1 &&
                       static_cast<size_t>(n) >= query_len && !memcmp(response_ + 12, query_ + 12, query_len - 12);
       bool expired = (xTaskGetTickCount() - started) >= pdMS_TO_TICKS(TIMEOUT_MS);
-      if (complete || expired) {
-        if (complete) sendto(listener, response_, n, 0, reinterpret_cast<sockaddr *>(&client), client_len);
-        else {
-          query_[2] = 0x80 | (query_[2] & 1); query_[3] = 0x02 | (query_[3] & 0x10);
-          sendto(listener, query_, query_len, 0, reinterpret_cast<sockaddr *>(&client), client_len);
-        }
+      bool failed = n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
+      if (complete || expired || failed) {
         close(upstream); upstream = -1;
+        if (complete) sendto(listener, response_, n, 0, reinterpret_cast<sockaddr *>(&client), client_len);
+        else if (!try_next_upstream()) send_failure();
       }
     }
     vTaskDelay(pdMS_TO_TICKS(10));

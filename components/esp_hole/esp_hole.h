@@ -4,6 +4,7 @@
 #include "esp_partition.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "lwip/sockets.h"
 
 namespace esphome { namespace esp_hole {
@@ -23,23 +24,34 @@ class PartitionReader : public Reader {
 };
 class EspHole : public Component {
  public:
-  void set_upstream(uint32_t ip) { upstream_ = ip; }
+  void add_upstream(uint32_t ip) { if (upstream_count_ < 4) upstream_[upstream_count_++] = ip; }
   void set_port(uint16_t port) { port_ = port; }
   void set_seed(const uint8_t *data, size_t size) { seed_ = data; seed_size_ = size; }
   void set_reporting(uint32_t host, uint16_t port, const char *name);
+  void set_update_url(const char *url) { update_url_ = url; }
   void setup() override;
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::LATE; }
  private:
   static void task_entry(void *arg);
   static void report_task_entry(void *arg);
+  static void update_task_entry(void *arg);
+  void update_loop();
+  bool update_once();
+  bool load_active();
   void run();
   void report_loop();
   bool send_report();
   bool seed_empty_partition(const esp_partition_t *partition);
-  PartitionReader reader_;
-  Store store_{reader_};
-  uint32_t upstream_{0};
+  PartitionReader readers_[2];
+  Store stores_[2]{Store(readers_[0]), Store(readers_[1])};
+  const esp_partition_t *slots_[2]{};
+  SemaphoreHandle_t list_mutex_{nullptr};
+  int active_{-1};
+  bool serving_{false};
+  const char *update_url_{nullptr};
+  uint32_t upstream_[4]{};
+  size_t upstream_count_{0};
   uint16_t port_{53};
   const uint8_t *seed_{nullptr};
   size_t seed_size_{0};

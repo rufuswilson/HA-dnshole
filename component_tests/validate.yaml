@@ -9,6 +9,10 @@ esp32:
       type: data
       subtype: 0x40
       size: 0x10000
+    - name: esphole_b
+      type: data
+      subtype: 0x41
+      size: 0x10000
 wifi:
   ssid: test-network
   password: test-password
@@ -17,7 +21,10 @@ external_components:
       type: local
       path: ../components
 esp_hole:
-  upstream: 192.168.1.1
+  upstream:
+    - 192.168.1.1
+    - 1.1.1.1
+  update_url: http://192.168.1.2:8080/manifest.json
   reporting:
     host: 192.168.1.2
     port: 8080
