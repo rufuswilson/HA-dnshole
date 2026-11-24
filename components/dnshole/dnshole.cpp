@@ -203,7 +203,8 @@ bool DnsHole::send_report() {
 void DnsHole::tcp_task_entry(void *arg) { static_cast<DnsHole *>(arg)->tcp_loop(); vTaskDelete(nullptr); }
 TcpAction DnsHole::tcp_query(void *context, uint8_t *packet, size_t &length, DnsQuery &parsed) {
   auto *self = static_cast<DnsHole *>(context);
-  if (!parse_query(packet, length, self->tcp_domain_, sizeof(self->tcp_domain_), parsed)) return TcpAction::DROP;
+  char domain[254];
+  if (!parse_query(packet, length, domain, sizeof(domain), parsed)) return TcpAction::DROP;
   if (parsed.version) {
     length = local_response(packet, parsed, 0, true);
     return TcpAction::RESPOND;
@@ -211,7 +212,7 @@ TcpAction DnsHole::tcp_query(void *context, uint8_t *packet, size_t &length, Dns
   ++self->queries_;
   xSemaphoreTake(self->list_mutex_, portMAX_DELAY);
   Match match = self->serving_ && self->filtering_enabled_.load()
-      ? self->stores_[self->active_].match(self->tcp_domain_) : Match::NO;
+      ? self->stores_[self->active_].match(domain) : Match::NO;
   if (match == Match::ERROR) {
     self->serving_ = false;
     self->report_requested_.store(true);
@@ -226,7 +227,27 @@ TcpAction DnsHole::tcp_query(void *context, uint8_t *packet, size_t &length, Dns
   }
   return TcpAction::FORWARD;
 }
+void DnsHole::tcp_worker_entry(void *arg) { static_cast<DnsHole *>(arg)->tcp_worker(); vTaskDelete(nullptr); }
+void DnsHole::tcp_worker() {
+  unsigned index = tcp_buffer_index_.fetch_add(1);
+  if (index >= TCP_WORKERS) return;
+  auto &buffers = tcp_buffers_[index];
+  for (;;) {
+    int client;
+    if (xQueueReceive(tcp_queue_, &client, portMAX_DELAY) != pdTRUE) continue;
+    serve_tcp_client(client, upstream_, upstream_count_, 53, buffers.query, buffers.response, tcp_query, this);
+    close(client);
+  }
+}
 void DnsHole::tcp_loop() {
+  tcp_queue_ = xQueueCreate(TCP_WORKERS, sizeof(int));
+  if (!tcp_queue_) { ESP_LOGE(TAG, "Cannot create TCP client queue"); return; }
+  unsigned workers = 0;
+  for (size_t i = 0; i < TCP_WORKERS; ++i) {
+    if (xTaskCreate(tcp_worker_entry, "dnshole_tcp_worker", TASK_STACK_BYTES, this, 2, nullptr) == pdPASS) ++workers;
+    else ESP_LOGE(TAG, "Could not create DNS TCP worker");
+  }
+  if (!workers) { ESP_LOGE(TAG, "No DNS TCP workers available"); return; }
   for (;;) {
     int listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in local{}; local.sin_family = AF_INET; local.sin_port = htons(port_);
@@ -244,8 +265,7 @@ void DnsHole::tcp_loop() {
         if (errno == EINTR) continue;
         break;
       }
-      serve_tcp_client(client, upstream_, upstream_count_, 53, tcp_query_, tcp_response_, tcp_query, this);
-      close(client);
+      if (xQueueSend(tcp_queue_, &client, 0) != pdTRUE) close(client);
     }
     close(listener);
   }
@@ -330,30 +350,25 @@ void DnsHole::run() {
   else ESP_LOGW(TAG, "No valid list; queries will be forwarded without filtering");
   if (xTaskCreate(tcp_task_entry, "dnshole_tcp", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS)
     ESP_LOGE(TAG, "Could not create DNS TCP task");
-  int listener = -1, upstream = -1;
-  sockaddr_in client{}; socklen_t client_len = sizeof(client);
-  size_t query_len = 0;
-  DnsQuery parsed;
-  TickType_t started = 0;
-  size_t next_upstream = 0;
-  auto try_next_upstream = [&]() {
-    while (next_upstream < upstream_count_) {
-      upstream = udp_socket();
+  int listener = -1;
+  auto try_next_upstream = [&](UdpRequest &request) {
+    while (request.next_upstream < upstream_count_) {
+      request.fd = udp_socket();
       sockaddr_in remote{}; remote.sin_family = AF_INET; remote.sin_port = htons(53);
-      remote.sin_addr.s_addr = htonl(upstream_[next_upstream++]);
-      if (upstream >= 0 && connect(upstream, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) == 0 &&
-          send(upstream, query_, query_len, 0) == static_cast<int>(query_len)) {
-        started = xTaskGetTickCount();
+      remote.sin_addr.s_addr = htonl(upstream_[request.next_upstream++]);
+      if (request.fd >= 0 && connect(request.fd, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) == 0 &&
+          send(request.fd, request.query, request.query_len, 0) == static_cast<int>(request.query_len)) {
+        request.started = xTaskGetTickCount();
         return true;
       }
-      if (upstream >= 0) close(upstream);
-      upstream = -1;
+      if (request.fd >= 0) close(request.fd);
+      request.fd = -1;
     }
     return false;
   };
-  auto send_failure = [&]() {
-    size_t length = local_response(query_, parsed, 2);
-    sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
+  auto send_failure = [&](UdpRequest &request) {
+    size_t length = local_response(request.query, request.parsed, 2);
+    sendto(listener, request.query, length, 0, reinterpret_cast<sockaddr *>(&request.client), request.client_len);
   };
   for (;;) {
     if (listener < 0) {
@@ -366,21 +381,21 @@ void DnsHole::run() {
       }
       listening_.store(true);
     }
-    if (upstream < 0) {
-      client_len = sizeof(client);
-      int n = recvfrom(listener, query_, sizeof(query_), 0, reinterpret_cast<sockaddr *>(&client), &client_len);
-      if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-        close(listener); listener = -1; listening_.store(false);
-        continue;
-      }
-      if (n > 0) {
-        query_len = static_cast<size_t>(n);
-        if (parse_query(query_, query_len, domain_, sizeof(domain_), parsed)) {
-          if (parsed.version) {
-            size_t length = local_response(query_, parsed, 0, true);
-            sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
-            continue;
-          }
+    sockaddr_in client{}; socklen_t client_len = sizeof(client);
+    int n = recvfrom(listener, query_, sizeof(query_), 0, reinterpret_cast<sockaddr *>(&client), &client_len);
+    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+      close(listener); listener = -1; listening_.store(false);
+      for (auto &request : requests_) { if (request.fd >= 0) close(request.fd); request.fd = -1; }
+      continue;
+    }
+    if (n > 0) {
+      size_t query_len = static_cast<size_t>(n);
+      DnsQuery parsed;
+      if (parse_query(query_, query_len, domain_, sizeof(domain_), parsed)) {
+        if (parsed.version) {
+          size_t length = local_response(query_, parsed, 0, true);
+          sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
+        } else {
           if (parsed.opt_offset) {
             query_[parsed.opt_offset + 3] = parsed.udp_size >> 8;
             query_[parsed.opt_offset + 4] = parsed.udp_size & 0xff;
@@ -389,8 +404,7 @@ void DnsHole::run() {
           xSemaphoreTake(list_mutex_, portMAX_DELAY);
           Match match = serving_ && filtering_enabled_.load() ? stores_[active_].match(domain_) : Match::NO;
           if (match == Match::ERROR) {
-            serving_ = false;
-            report_requested_.store(true);
+            serving_ = false; report_requested_.store(true);
             ESP_LOGE(TAG, "List read failed; query dropped, future queries bypass filtering");
           }
           xSemaphoreGive(list_mutex_);
@@ -399,20 +413,31 @@ void DnsHole::run() {
             size_t length = local_response(query_, parsed, 3);
             sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
           } else if (match == Match::NO) {
-            next_upstream = 0;
-            if (!try_next_upstream()) send_failure();
+            UdpRequest *free = nullptr;
+            for (auto &request : requests_) if (request.fd < 0) { free = &request; break; }
+            if (!free) {
+              size_t length = local_response(query_, parsed, 2);
+              sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
+            } else {
+              free->client = client; free->client_len = client_len;
+              free->query_len = query_len; free->parsed = parsed; free->next_upstream = 0;
+              memcpy(free->query, query_, query_len);
+              if (!try_next_upstream(*free)) send_failure(*free);
+            }
           }
         }
       }
-    } else {
-      int n = recv(upstream, response_, sizeof(response_), 0);
-      bool complete = n >= 0 && matches_response(response_, static_cast<size_t>(n), query_, parsed);
-      bool expired = (xTaskGetTickCount() - started) >= pdMS_TO_TICKS(TIMEOUT_MS);
-      bool failed = n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
+    }
+    for (auto &request : requests_) {
+      if (request.fd < 0) continue;
+      int received = recv(request.fd, response_, sizeof(response_), 0);
+      bool complete = received >= 0 && matches_response(response_, static_cast<size_t>(received), request.query, request.parsed);
+      bool expired = (xTaskGetTickCount() - request.started) >= pdMS_TO_TICKS(TIMEOUT_MS);
+      bool failed = received < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
       if (complete || expired || failed) {
-        close(upstream); upstream = -1;
-        if (complete) sendto(listener, response_, n, 0, reinterpret_cast<sockaddr *>(&client), client_len);
-        else if (!try_next_upstream()) send_failure();
+        close(request.fd); request.fd = -1;
+        if (complete) sendto(listener, response_, received, 0, reinterpret_cast<sockaddr *>(&request.client), request.client_len);
+        else if (!try_next_upstream(request)) send_failure(request);
       }
     }
     vTaskDelay(pdMS_TO_TICKS(10));

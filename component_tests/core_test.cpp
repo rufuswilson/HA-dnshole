@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
   local.assign(q, q + sizeof(q)); assert(local_response(local.data(), parsed, 2) == sizeof(q));
   assert(local[3] == 2 && local[11] == 0);
   Memory empty;
-  empty.bytes = {'E', 'H', 'P', '2', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  empty.bytes = {'D', 'H', 'P', '2', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
   Store empty_store(empty);
   assert(empty_store.validate());
   assert(empty_store.count() == 0 && empty_store.size() == 16);
@@ -76,5 +76,5 @@ int main(int argc, char **argv) {
   empty.bytes[12] = 1; assert(!empty_store.validate());
   empty.bytes[12] = 0; empty.bytes.pop_back(); assert(!empty_store.validate());
   m.bytes[0] = 'X'; assert(!s.validate()); assert(s.match("example.com") == Match::ERROR);
-  m.bytes[0] = 'E'; m.bytes.pop_back(); assert(!s.validate());
+  m.bytes[0] = 'D'; m.bytes.pop_back(); assert(!s.validate());
 }

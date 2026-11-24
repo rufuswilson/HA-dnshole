@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+#include "freertos/queue.h"
 #include "lwip/sockets.h"
 #include <atomic>
 
@@ -56,8 +57,10 @@ class DnsHole : public Component {
  private:
   static void task_entry(void *arg);
   static void tcp_task_entry(void *arg);
+  static void tcp_worker_entry(void *arg);
   static TcpAction tcp_query(void *context, uint8_t *packet, size_t &length, DnsQuery &parsed);
   void tcp_loop();
+  void tcp_worker();
   static void report_task_entry(void *arg);
   static void update_task_entry(void *arg);
   void update_loop();
@@ -100,12 +103,27 @@ class DnsHole : public Component {
   std::atomic<bool> report_requested_{false};
   char report_token_[33]{};
   char report_name_[33]{};
-  // One query and one response, including a byte to detect oversize datagrams.
+  static constexpr size_t UDP_SLOTS = 4;
+  static constexpr size_t TCP_WORKERS = 2;
+  struct UdpRequest {
+    int fd{-1};
+    sockaddr_in client{};
+    socklen_t client_len{0};
+    uint8_t query[MAX_DNS_PACKET + 1]{};
+    size_t query_len{0};
+    DnsQuery parsed{};
+    size_t next_upstream{0};
+    TickType_t started{0};
+  };
+  UdpRequest requests_[UDP_SLOTS]{};
   uint8_t query_[MAX_DNS_PACKET + 1]{};
   uint8_t response_[MAX_DNS_PACKET + 1]{};
   char domain_[254]{};
-  uint8_t tcp_query_[MAX_DNS_PACKET]{};
-  uint8_t tcp_response_[MAX_TCP_DNS_RESPONSE]{};
-  char tcp_domain_[254]{};
+  struct TcpBuffers {
+    uint8_t query[MAX_DNS_PACKET]{};
+    uint8_t response[MAX_TCP_DNS_RESPONSE]{};
+  } tcp_buffers_[TCP_WORKERS]{};
+  QueueHandle_t tcp_queue_{nullptr};
+  std::atomic<unsigned> tcp_buffer_index_{0};
 };
 }}  // namespace esphome::dnshole

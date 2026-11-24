@@ -2,7 +2,8 @@
 
 ## 0.5.3
 
-- Made dnshole.host compulsory in configuration
+- Made dnshole.host compulsory in configuration.
+- Added bounded DNS concurrency.
 
 ## 0.5.2
 
