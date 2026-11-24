@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.4
+
+- Made publisher_public_key optional.
+- Added the entities shorthand <key>: "<value>".
+
 ## 0.6.3
 
 - Fixed some over the top refactoring.

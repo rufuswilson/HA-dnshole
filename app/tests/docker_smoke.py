@@ -61,7 +61,7 @@ def main():
             request = urllib.request.Request(f"http://127.0.0.1:{ports[8081]}/node-report", data=report, method="POST")
             with urllib.request.urlopen(request, timeout=2) as response:
                 assert response.status == 204
-            assert b"DNSHole dashboard" in wait_for(admin + "/")
+            assert b"DNShole dashboard" in wait_for(admin + "/")
             assert wait_for(admin + "/health") == b"ok"
             docker("stop", source)
             docker("restart", app)

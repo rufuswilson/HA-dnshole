@@ -18,7 +18,7 @@ dnshole:
     - 1.0.0.1
 ```
 
-Copy the publisher public key from the app's Publication details into `secrets.yaml` as `dnshole_publisher_public_key` and provision the firmware over a trusted channel. The key is required. Back up the app data including `signing-key.pem` and `sequence.txt` together; losing the key requires provisioning a new key on every node. Restoring an old sequence can cause nodes to reject updates. Node NVS retains replay protection across firmware updates; clearing it loses that protection. Existing lists installed before signed updates are not retroactively authenticated.
+The publisher key is optional. With it, copy the key from the app's Publication details into `secrets.yaml` as `dnshole_publisher_public_key` and provision the firmware over a trusted channel. The node verifies manifest signatures and enforces replay protection. If the key is omitted, signature verification and replay protection are excluded from the component build; updates are unauthenticated and an attacker on the network can replace a manifest and its list. SHA-256 and list format checks still detect mismatches and malformed lists, but do not authenticate them. Back up the app data including `signing-key.pem` and `sequence.txt` together; losing the key requires provisioning a new key on every node using verification. Restoring an old sequence can cause those nodes to reject updates. Node NVS retains replay protection across firmware updates; clearing it loses that protection. Existing lists are not retroactively authenticated when verification is enabled.
 
 After a failed list check, the node retries with exponential backoff and jitter: the first delay is 30–60 seconds, increasing to a maximum range of 30–60 minutes. A successful check resets the backoff and schedules the next check in 54–66 minutes. Each check fetches a fresh manifest, including when a previously advertised blob is no longer retained. Reports normally run every 4.5–5.5 minutes and retry with backoff and jitter after failures, starting at 15–30 seconds and reaching a maximum range of 7.5–15 minutes. On-demand requests and state changes can trigger checks or reports sooner.
 
@@ -41,21 +41,23 @@ Optional native ESPHome entities can be exposed to Home Assistant using the API 
 dnshole:
   upstream: 1.1.1.1
   entities:
-    status_dns:
-      name: DNS UDP Listener Running
-    status_filtering:
-      name: DNS Blocking Operational
-    queries_received:
-      name: DNS Queries Received
-    queries_blocked:
-      name: DNS Queries Blocked
-    filtering:
-      name: Block Listed Domains
-    list_installed:
-      name: DNS List Installed
+    status_dns: DNS UDP Listener Running
+    status_filtering: DNS Blocking Operational
+    queries_received: DNS Queries Received
+    queries_blocked: DNS Queries Blocked
+    filtering: Block Listed Domains
+    list_installed: DNS List Installed
 ```
 
-Each entity is optional and must be configured under `dnshole.entities`.
+Each entity is optional and must be configured under `dnshole.entities`. The value can be the name as shown above, or a mapping with `name` and other standard ESPHome entity options, for example:
+
+```yaml
+  entities:
+    queries_blocked:
+      name: DNS Queries Blocked
+      icon: mdi:shield-check
+      entity_category: diagnostic
+```
 
 The component uses ESPHome's `request_http_client` and `include_builtin_idf_component` APIs. Configuration and code generation have been checked with ESPHome 2026.11.0.
 
@@ -70,8 +72,7 @@ dnshole:
   host: 192.168.1.41
   publisher_public_key: !secret dnshole_publisher_public_key
   entities:
-    list_installed:
-      name: DNS List Installed
+    list_installed: DNS List Installed
 ```
 
 The optional text sensor shows the approximate installation time in UTC. The generator sends its current time with the manifest, and the node uses elapsed time to estimate when a newly downloaded list was validated and activated. No clock or time source is required on the node. The time depends on the generator host's clock and includes network latency; a manifest with a missing or invalid timestamp is rejected. The node stores the active and previous list times by digest in NVS. Manually provisioned lists have an unknown time. Checking an unchanged list or copying it to a second slot does not change its time. The time is advisory: NVS write failure or power loss between list activation and saving the time can leave it unknown or stale. The sensor is optional.

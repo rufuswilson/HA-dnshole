@@ -52,7 +52,6 @@ ota:
 
 dnshole:
   host: 192.168.1.xxx  # Generator server's LAN IPv4 address.
-  publisher_public_key: !secret dnshole_publisher_public_key
   upstream:
     - 1.1.1.1
     - 1.0.0.1
@@ -123,18 +122,12 @@ dnshole:
     reporting: 8080
     refresh: 5354
   entities:
-    status_dns:
-      name: DNS UDP Listener Running
-    status_filtering:
-      name: DNS Blocking Operational
-    queries_received:
-      name: DNS Queries Received
-    queries_blocked:
-      name: DNS Queries Blocked
-    filtering:
-      name: Block Listed Domains
-    list_installed:
-      name: DNS List Installed
+    status_dns: DNS UDP Listener Running
+    status_filtering: DNS Blocking Operational
+    queries_received: DNS Queries Received
+    queries_blocked: DNS Queries Blocked
+    filtering: Block Listed Domains
+    list_installed: DNS List Installed
 ```
 
 The port settings and entities are optional. The two 8 MiB list slots provide update rollback; both must fit the generated list. ESPHome requires the experimental ESP-IDF setting above for OTA with 32 MiB of flash. Other boards and larger lists require a layout sized for the actual flash, firmware and list. A partition-table change requires a verified full-flash migration and backup. Serial-flash the initial image, retain recovery access, and verify the device and DNS responses before using it as a resolver. This prototype has not been tested on hardware; keep an independent resolver available. See the [component documentation](components/dnshole/README.md) for details.
@@ -149,7 +142,7 @@ By default, the app detects the primary connected host IPv4 address and Home Ass
 
 1. Back up the app data and each node's NVS, then update and start the app. Wait for a successful refresh to publish a signed manifest; if a refresh fails, the previous publication remains available.
 2. Open **Publication details** in the dashboard and copy the publisher public key. Add it to ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, and add `publisher_public_key: !secret dnshole_publisher_public_key` under each node's `dnshole:` configuration.
-3. Build and install the updated component firmware on each node through a trusted channel. New firmware requires a signed manifest and the pinned key; older firmware does not verify signatures. Existing lists are not retroactively authenticated.
+3. Build and install the updated component firmware on each node through a trusted channel. Firmware with the key requires a valid signed manifest and enforces replay protection. Existing lists are not retroactively authenticated.
 
 In ESPHome's `secrets.yaml`, use the complete lowercase key displayed by the dashboard, including its `04` prefix, as a quoted string:
 
@@ -158,6 +151,8 @@ dnshole_publisher_public_key: "04..."
 ```
 
 Replace `04...` with the entire displayed key; it is a placeholder, not a valid key.
+
+The key is optional. Omitting `publisher_public_key` excludes signature verification and replay protection from the component build. Updates then have no publisher authentication, and anyone able to replace the manifest and list can supply an arbitrary list. SHA-256 and format checks still validate the downloaded data but do not establish its source. Configure the key to authenticate updates.
 
 The app generates its signing key on first startup. Keep `signing-key.pem` and `sequence.txt` together in Supervisor backups and protect the private key. If the key is lost, a replacement key must be provisioned on every node. Restoring an older sequence can cause nodes to reject publications until the generator's sequence exceeds the value stored on the node. Clearing node NVS loses its replay-protection state. See the [component documentation](components/dnshole/README.md) and [manifest contract](BLOCKLIST_FORMAT.md) for details.
 
@@ -185,13 +180,13 @@ The maximum artifact size is 14 MiB and the maximum list size is 1,835,008 domai
 
 ## All DNShole component options
 
-The following is a reference for the component's user-facing keys. Add it to a complete ESPHome configuration such as the examples above; the values shown are examples. Each entity and each port setting is optional. Standard ESPHome entity options may also be used.
+The following is a reference for the component's user-facing keys. Add it to a complete ESPHome configuration such as the examples above; the values shown are examples. Each entity and each port setting is optional. To use standard ESPHome entity options, provide a mapping with `name` and the desired options instead of a name string.
 
 ```yaml
 dnshole:
   id: dns_filter
   host: 192.168.1.41  # Required: generator's reachable IPv4 address.
-  publisher_public_key: !secret dnshole_publisher_public_key  # Required.
+  publisher_public_key: !secret dnshole_publisher_public_key  # Optional; enables update authentication.
   upstream:           # Optional: one to four independent IPv4 resolvers.
     - 1.1.1.1
     - 8.8.8.8
@@ -201,16 +196,10 @@ dnshole:
     reporting: 8080
     refresh: 5354
   entities:
-    status_dns:
-      name: DNS UDP Listener Running
-    status_filtering:
-      name: DNS Blocking Operational
-    queries_received:
-      name: DNS Queries Received
-    queries_blocked:
-      name: DNS Queries Blocked
-    filtering:
-      name: Block Listed Domains
-    list_installed:
-      name: DNS List Installed
+    status_dns: DNS UDP Listener Running
+    status_filtering: DNS Blocking Operational
+    queries_received: DNS Queries Received
+    queries_blocked: DNS Queries Blocked
+    filtering: Block Listed Domains
+    list_installed: DNS List Installed
 ```

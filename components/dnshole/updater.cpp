@@ -6,8 +6,10 @@
 #include "nvs.h"
 #include "cJSON.h"
 #include "mbedtls/sha256.h"
+#ifdef USE_DNSHOLE_SIGNATURE_VERIFICATION
 #include "mbedtls/ecdsa.h"
 #include "mbedtls/ecp.h"
+#endif
 #include <cmath>
 #include <cstring>
 
@@ -83,6 +85,7 @@ bool parse_digest(const char *s, uint8_t *out) {
   }
   return true;
 }
+#ifdef USE_DNSHOLE_SIGNATURE_VERIFICATION
 bool decode_hex(const char *s, uint8_t *out, size_t bytes) {
   if (!s || strlen(s) != bytes * 2) return false;
   for (size_t i = 0; i < bytes; ++i) {
@@ -104,26 +107,38 @@ bool verify_manifest(const char *key, const char *signature, const char *payload
       mbedtls_ecp_point_read_binary(&ctx.MBEDTLS_PRIVATE(grp), &ctx.MBEDTLS_PRIVATE(Q), public_key, sizeof(public_key)) == 0 &&
       mbedtls_ecdsa_read_signature(&ctx, hash, sizeof(hash), sig, sig_len) == 0;
   mbedtls_ecdsa_free(&ctx);
-  if (!ok) return false;
+  if (!ok) { ESP_LOGW(TAG, "Manifest signature verification failed; check the publisher key"); return false; }
   struct Replay { uint64_t sequence; uint8_t hash[32]; uint8_t key_hash[32]; } saved{};
   uint8_t key_hash[32];
   if (mbedtls_sha256(public_key, sizeof(public_key), key_hash, 0) != 0) return false;
   nvs_handle_t nvs;
-  if (nvs_open("dnshole_lists", NVS_READWRITE, &nvs) != ESP_OK) return false;
+  if (nvs_open("dnshole_lists", NVS_READWRITE, &nvs) != ESP_OK) {
+    ESP_LOGW(TAG, "Could not open replay protection state in NVS"); return false;
+  }
   size_t size = sizeof(saved);
   esp_err_t err = nvs_get_blob(nvs, "replay", &saved, &size);
-  if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) { nvs_close(nvs); return false; }
-  if (err == ESP_OK && size != sizeof(saved)) { nvs_close(nvs); return false; }
+  if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+    ESP_LOGW(TAG, "Could not read replay protection state: %s", esp_err_to_name(err)); nvs_close(nvs); return false;
+  }
+  if (err == ESP_OK && size != sizeof(saved)) {
+    ESP_LOGW(TAG, "Invalid replay protection state in NVS"); nvs_close(nvs); return false;
+  }
   if (err == ESP_OK && memcmp(saved.key_hash, key_hash, sizeof(key_hash))) err = ESP_ERR_NVS_NOT_FOUND;
   if (err == ESP_OK && (sequence < saved.sequence ||
-      (sequence == saved.sequence && memcmp(saved.hash, hash, sizeof(hash))))) { nvs_close(nvs); return false; }
+      (sequence == saved.sequence && memcmp(saved.hash, hash, sizeof(hash))))) {
+    ESP_LOGW(TAG, "Manifest rejected by replay protection: sequence %llu, stored sequence %llu",
+             static_cast<unsigned long long>(sequence), static_cast<unsigned long long>(saved.sequence));
+    nvs_close(nvs); return false;
+  }
   if (err == ESP_ERR_NVS_NOT_FOUND || sequence > saved.sequence) {
     saved.sequence = sequence; memcpy(saved.hash, hash, sizeof(hash));
     memcpy(saved.key_hash, key_hash, sizeof(key_hash));
     ok = nvs_set_blob(nvs, "replay", &saved, sizeof(saved)) == ESP_OK && nvs_commit(nvs) == ESP_OK;
+    if (!ok) ESP_LOGW(TAG, "Could not save replay protection state in NVS");
   }
   nvs_close(nvs); return ok;
 }
+#endif
 bool number(cJSON *root, const char *key, uint32_t &out) {
   cJSON *item = cJSON_GetObjectItemCaseSensitive(root, key);
   if (!cJSON_IsNumber(item) || !std::isfinite(item->valuedouble) || item->valuedouble < 0 ||
@@ -131,13 +146,23 @@ bool number(cJSON *root, const char *key, uint32_t &out) {
   out = static_cast<uint32_t>(item->valuedouble); return true;
 }
 esp_http_client_handle_t open_http(const char *url, int64_t &length) {
-  if (!url || strncmp(url, "http://", 7) || strlen(url) >= 256) return nullptr;
+  if (!url || strncmp(url, "http://", 7) || strlen(url) >= 256) {
+    ESP_LOGW(TAG, "HTTP request rejected: URL must be HTTP and shorter than 256 bytes");
+    return nullptr;
+  }
   esp_http_client_config_t config{}; config.url = url; config.timeout_ms = 5000; config.disable_auto_redirect = true;
   auto client = esp_http_client_init(&config);
-  if (!client) return nullptr;
-  if (esp_http_client_open(client, 0) != ESP_OK) { esp_http_client_cleanup(client); return nullptr; }
+  if (!client) { ESP_LOGW(TAG, "HTTP client initialization failed"); return nullptr; }
+  esp_err_t err = esp_http_client_open(client, 0);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "HTTP connection failed: %s", esp_err_to_name(err));
+    esp_http_client_cleanup(client); return nullptr;
+  }
   length = esp_http_client_fetch_headers(client);
   if (length < 0 || esp_http_client_get_status_code(client) != 200 || esp_http_client_is_chunked_response(client)) {
+    ESP_LOGW(TAG, "HTTP response rejected: status=%d, length=%lld, chunked=%s",
+             esp_http_client_get_status_code(client), static_cast<long long>(length),
+             esp_http_client_is_chunked_response(client) ? "yes" : "no");
     esp_http_client_close(client); esp_http_client_cleanup(client); return nullptr;
   }
   return client;
@@ -200,11 +225,14 @@ void DNShole::update_loop() {
   }
 }
 bool DNShole::update_once() {
-  if (!slots_[0] || slots_[0]->encrypted || (slots_[1] && slots_[1]->encrypted)) return false;
+  if (!slots_[0] || slots_[0]->encrypted || (slots_[1] && slots_[1]->encrypted)) {
+    ESP_LOGW(TAG, "List storage unavailable: missing or encrypted partition");
+    return false;
+  }
   const bool single_slot = slots_[1] == nullptr;
   int64_t deadline = esp_timer_get_time() + DEADLINE_US, length;
   auto client = open_http(update_url_, length);
-  if (!client) return false;
+  if (!client) { ESP_LOGW(TAG, "Could not fetch list manifest"); return false; }
   char manifest[2049]; int used = 0;
   bool ok = length > 0 && length <= 2048;
   while (ok && used < length && esp_timer_get_time() < deadline) {
@@ -213,17 +241,16 @@ bool DNShole::update_once() {
   }
   ok = ok && used == length && esp_http_client_is_complete_data_received(client);
   close_http(client);
-  if (!ok) return false;
+  if (!ok) { ESP_LOGW(TAG, "Manifest read failed or invalid length (received %d of %lld bytes; maximum 2048)",
+                       used, static_cast<long long>(length)); return false; }
   const int64_t manifest_received = esp_timer_get_time();
   manifest[used] = 0;
   cJSON *json = cJSON_ParseWithLength(manifest, used);
-  if (!json) return false;
+  if (!json) { ESP_LOGW(TAG, "Manifest is not valid JSON"); return false; }
   uint32_t format, size, count; uint8_t expected[32]; char url[256]{};
   cJSON *url_item = cJSON_GetObjectItemCaseSensitive(json, "url");
   cJSON *hash_item = cJSON_GetObjectItemCaseSensitive(json, "sha256");
   cJSON *time_item = cJSON_GetObjectItemCaseSensitive(json, "served_at");
-  cJSON *sequence_item = cJSON_GetObjectItemCaseSensitive(json, "sequence");
-  cJSON *signature_item = cJSON_GetObjectItemCaseSensitive(json, "signature");
   uint64_t served_at = 0;
   bool valid_time = cJSON_IsNumber(time_item) && std::isfinite(time_item->valuedouble) &&
       time_item->valuedouble >= 946684800 && time_item->valuedouble <= 253402300000.0 &&
@@ -234,9 +261,13 @@ bool DNShole::update_once() {
        number(json, "count", count) && count <= MAX_COUNT && cJSON_IsString(url_item) &&
        url_item->valuestring && strlen(url_item->valuestring) < sizeof(url) && cJSON_IsString(hash_item) &&
        parse_digest(hash_item->valuestring, expected) && valid_time;
+#ifdef USE_DNSHOLE_SIGNATURE_VERIFICATION
+  cJSON *sequence_item = cJSON_GetObjectItemCaseSensitive(json, "sequence");
+  cJSON *signature_item = cJSON_GetObjectItemCaseSensitive(json, "signature");
   ok = ok && cJSON_IsNumber(sequence_item) && std::isfinite(sequence_item->valuedouble) &&
       sequence_item->valuedouble >= 1 && sequence_item->valuedouble <= 9007199254740991.0 &&
       std::floor(sequence_item->valuedouble) == sequence_item->valuedouble && cJSON_IsString(signature_item);
+  if (!ok) ESP_LOGW(TAG, "Manifest fields are missing or invalid");
   if (ok) {
     uint64_t sequence = static_cast<uint64_t>(sequence_item->valuedouble);
     char payload[512];
@@ -245,7 +276,11 @@ bool DNShole::update_once() {
         static_cast<unsigned>(count), hash_item->valuestring, url_item->valuestring);
     ok = written > 0 && static_cast<size_t>(written) < sizeof(payload) &&
          verify_manifest(publisher_public_key_, signature_item->valuestring, payload, sequence);
+    if (!ok) ESP_LOGW(TAG, "Manifest authentication or replay protection failed (check publisher key and sequence)");
   }
+#else
+  if (!ok) ESP_LOGW(TAG, "Manifest fields are missing or invalid");
+#endif
   if (ok) strcpy(url, url_item->valuestring);
   cJSON_Delete(json);
   if (!ok) return false;
@@ -254,10 +289,14 @@ bool DNShole::update_once() {
   int previous = active_, target = single_slot ? 0 : (previous == 1 ? 0 : 1);
   bool currently_serving = serving_;
   xSemaphoreGive(list_mutex_);
-  if (size > slots_[target]->size) return false;
+  if (size > slots_[target]->size) {
+    ESP_LOGW(TAG, "List too large for target partition: %u bytes required, %u available",
+             static_cast<unsigned>(size), static_cast<unsigned>(slots_[target]->size));
+    return false;
+  }
   Metadata meta{};
   MetadataState state = read_metadata(meta);
-  if (state == MetadataState::ERROR) return false;
+  if (state == MetadataState::ERROR) { ESP_LOGW(TAG, "Could not read list metadata from NVS"); return false; }
   if (state == MetadataState::MISSING) { meta.magic = META_MAGIC; meta.active = previous >= 0 ? previous : target; }
   uint8_t previous_digest[32]{};
   bool previous_digest_known = false;
@@ -266,7 +305,9 @@ bool DNShole::update_once() {
     Metadata committed = meta;
     Record &old = meta.slot[previous];
     old.size = stores_[previous].size(); old.count = stores_[previous].count();
-    if (!hash_partition(slots_[previous], old.size, old.digest)) return false;
+    if (!hash_partition(slots_[previous], old.size, old.digest)) {
+      ESP_LOGW(TAG, "Could not hash the active list partition"); return false;
+    }
     memcpy(previous_digest, old.digest, sizeof(previous_digest));
     previous_digest_known = true;
     if (currently_serving && old.size == size && old.count == count && !memcmp(old.digest, expected, 32)) {
@@ -281,12 +322,12 @@ bool DNShole::update_once() {
         }
       }
       uint32_t erase_size = (size + 4095u) & ~4095u;
-      if (erase_size > slots_[target]->size) return false;
+      if (erase_size > slots_[target]->size) { ESP_LOGW(TAG, "List does not fit after flash erase alignment"); return false; }
       // Commit the surviving slot and invalidate the destination before any
       // flash writes, so interruption always leaves a recoverable copy.
       memset(&meta.slot[target], 0, sizeof(Record));
       meta.active = previous;
-      if (!save_metadata(meta)) return false;
+      if (!save_metadata(meta)) { ESP_LOGW(TAG, "Could not save list metadata to NVS"); return false; }
       bool copied = esp_partition_erase_range(slots_[target], 0, erase_size) == ESP_OK;
       uint8_t buffer[1024];
       for (uint32_t pos = 0; copied && pos < size;) {
@@ -297,25 +338,31 @@ bool DNShole::update_once() {
       }
       uint8_t digest[32];
       if (!copied || !hash_partition(slots_[target], size, digest) || memcmp(digest, expected, 32) ||
-          !stores_[target].validate() || stores_[target].size() != size || stores_[target].count() != count) return false;
+          !stores_[target].validate() || stores_[target].size() != size || stores_[target].count() != count) {
+        ESP_LOGW(TAG, "Could not copy or validate list in second partition"); return false;
+      }
       meta.slot[target] = old;
-      if (!save_metadata(meta)) return false;
+      if (!save_metadata(meta)) { ESP_LOGW(TAG, "Could not save list metadata to NVS"); return false; }
       ESP_LOGI(TAG, "Initialized second list slot with the current list");
       return true;
     }
   }
   // Open the transfer before invalidating any existing list.
   client = open_http(url, length);
-  if (!client) return false;
+  if (!client) { ESP_LOGW(TAG, "Could not fetch list blob"); return false; }
   uint32_t erase_size = (size + 4095u) & ~4095u;
   if (length != size || esp_timer_get_time() >= deadline || erase_size > slots_[target]->size) {
+    ESP_LOGW(TAG, "List transfer rejected: length=%lld, expected=%u, deadline_expired=%s, erase_size=%u, partition_size=%u",
+             static_cast<long long>(length), static_cast<unsigned>(size),
+             esp_timer_get_time() >= deadline ? "yes" : "no", static_cast<unsigned>(erase_size),
+             static_cast<unsigned>(slots_[target]->size));
     close_http(client); return false;
   }
   // Record invalidation before the erase so interrupted writes cannot boot as valid.
   memset(&meta.slot[target], 0, sizeof(Record));
   if (single_slot) memset(&meta.slot[1], 0, sizeof(Record));
   meta.active = previous >= 0 && !single_slot ? previous : target;
-  if (!save_metadata(meta)) { close_http(client); return false; }
+  if (!save_metadata(meta)) { ESP_LOGW(TAG, "Could not save list metadata to NVS"); close_http(client); return false; }
   if (single_slot) {
     xSemaphoreTake(list_mutex_, portMAX_DELAY);
     serving_ = false; active_ = -1; digest_known_ = false;
@@ -334,11 +381,21 @@ bool DNShole::update_once() {
   ok = ok && pos == size && esp_http_client_is_complete_data_received(client);
   close_http(client);
   uint8_t digest[32];
-  if (!ok || !hash_partition(slots_[target], size, digest) || memcmp(digest, expected, 32) ||
-      !stores_[target].validate() || stores_[target].size() != size || stores_[target].count() != count) return false;
+  if (!ok) {
+    ESP_LOGW(TAG, "List download or flash write failed (received %u of %u bytes)",
+             static_cast<unsigned>(pos), static_cast<unsigned>(size));
+    return false;
+  }
+  if (!hash_partition(slots_[target], size, digest)) {
+    ESP_LOGW(TAG, "Could not hash downloaded list partition"); return false;
+  }
+  if (memcmp(digest, expected, 32)) { ESP_LOGW(TAG, "Downloaded list SHA-256 mismatch"); return false; }
+  if (!stores_[target].validate() || stores_[target].size() != size || stores_[target].count() != count) {
+    ESP_LOGW(TAG, "Downloaded list format, size, or domain count is invalid"); return false;
+  }
   Record &record = meta.slot[target]; record.size = size; record.count = count; memcpy(record.digest, digest, 32);
   meta.active = target;
-  if (!save_metadata(meta)) return false;
+  if (!save_metadata(meta)) { ESP_LOGW(TAG, "Could not commit list metadata to NVS"); return false; }
   uint64_t installed = served_at ? served_at + static_cast<uint64_t>((esp_timer_get_time() - manifest_received) / 1000000) : 0;
   Times old_times{}, times{};
   times.magic = TIMES_MAGIC;

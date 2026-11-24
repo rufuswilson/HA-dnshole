@@ -40,14 +40,21 @@ def public_key(value):
     return value
 
 
+def entity_schema(schema):
+    def normalize(value):
+        return {'name': value} if isinstance(value, str) else value
+
+    return cv.All(normalize, schema)
+
+
 def entity_fields():
     return {
-        cv.Optional('status_dns'): binary_sensor.binary_sensor_schema(),
-        cv.Optional('status_filtering'): binary_sensor.binary_sensor_schema(),
-        cv.Optional('queries_received'): sensor.sensor_schema(accuracy_decimals=0, state_class='total_increasing', unit_of_measurement='queries'),
-        cv.Optional('queries_blocked'): sensor.sensor_schema(accuracy_decimals=0, state_class='total_increasing', unit_of_measurement='queries'),
-        cv.Optional('filtering'): switch.switch_schema(FilteringSwitch),
-        cv.Optional('list_installed'): text_sensor.text_sensor_schema(),
+        cv.Optional('status_dns'): entity_schema(binary_sensor.binary_sensor_schema()),
+        cv.Optional('status_filtering'): entity_schema(binary_sensor.binary_sensor_schema()),
+        cv.Optional('queries_received'): entity_schema(sensor.sensor_schema(accuracy_decimals=0, state_class='total_increasing', unit_of_measurement='queries')),
+        cv.Optional('queries_blocked'): entity_schema(sensor.sensor_schema(accuracy_decimals=0, state_class='total_increasing', unit_of_measurement='queries')),
+        cv.Optional('filtering'): entity_schema(switch.switch_schema(FilteringSwitch)),
+        cv.Optional('list_installed'): entity_schema(text_sensor.text_sensor_schema()),
     }
 
 
@@ -56,7 +63,7 @@ CONFIG_SCHEMA = cv.All(
         cv.GenerateID(): cv.declare_id(DNShole),
         cv.Optional('upstream', default=['1.1.1.1']): cv.All(cv.ensure_list(upstream), cv.Length(min=1, max=4)),
         cv.Required('host'): upstream,
-        cv.Required('publisher_public_key'): public_key,
+        cv.Optional('publisher_public_key'): public_key,
         cv.Optional('ports', default={}): cv.Schema({
             cv.Optional('dns', default=53): cv.port,
             cv.Optional('update', default=8080): cv.port,
@@ -75,7 +82,9 @@ async def to_code(config):
     esp32.request_http_client()
     esp32.include_builtin_idf_component('json')
     var = cg.new_Pvariable(config[CONF_ID])
-    cg.add(var.set_publisher_public_key(config['publisher_public_key']))
+    if 'publisher_public_key' in config:
+        cg.add_define('USE_DNSHOLE_SIGNATURE_VERIFICATION')
+        cg.add(var.set_publisher_public_key(config['publisher_public_key']))
     await cg.register_component(var, config)
     entities = config.get('entities', {})
     if 'list_installed' in entities:
