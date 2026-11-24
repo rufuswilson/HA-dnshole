@@ -145,7 +145,7 @@ Add `https://github.com/rufuswilson/HA-dnshole` as a Home Assistant App reposito
 
 By default, the app detects the primary connected host IPv4 address and Home Assistant's mapped distribution port to form the advertised URL. The dashboard shows the published binary URL in Publication details. Configure each node's generator host and port to match an address it can reach. The app requires Supervisor network information (`hassio_api`) for automatic detection. The app configuration also controls the refresh interval, the number of recent publications retained, and whether private-network source URLs are allowed.
 
-### Upgrade to 0.6.0
+### Publisher public key secret definition
 
 1. Back up the app data and each node's NVS, then update and start the app. Wait for a successful refresh to publish a signed manifest; if a refresh fails, the previous publication remains available.
 2. Open **Publication details** in the dashboard and copy the publisher public key. Add it to ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, and add `publisher_public_key: !secret dnshole_publisher_public_key` under each node's `dnshole:` configuration.
