@@ -11,7 +11,7 @@ permissions:
 jobs:
   versions:
     name: Release version changes
-    if: (github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch) || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.before != '0000000000000000000000000000000000000000')
+    if: (github.event_name == 'pull_request' && github.base_ref == 'stable') || (github.event_name == 'push' && github.ref == 'refs/heads/stable' && github.event.before != '0000000000000000000000000000000000000000')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -79,7 +79,7 @@ jobs:
   tag-app-release:
     name: Tag release
     needs: [versions, app, esphome, component]
-    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.before != '0000000000000000000000000000000000000000'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/stable' && github.event.before != '0000000000000000000000000000000000000000'
     permissions:
       contents: write
     runs-on: ubuntu-latest
