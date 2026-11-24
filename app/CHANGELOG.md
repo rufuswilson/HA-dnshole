@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.6
+
+- Add a project license notice and support link to the dashboard.
+- Add Home Assistant app introduction and setup documentation, and clarify the app and ESPHome component documentation.
+- Make the project code available under the PolyForm Noncommercial License 1.0.0.
+
 ## 0.6.5
 
 - Add the full HaGeZi Threat Intelligence feed as a selectable list; its size may exceed some device partitions.

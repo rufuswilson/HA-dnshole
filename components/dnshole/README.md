@@ -2,14 +2,28 @@
 
 It runs on ESP32 with ESP-IDF, validates DHP2 blocklists in flash, filters DNS suffixes, and forwards other queries to configured IPv4 resolvers. It is running on physical hardware in a real deployment; other boards and failure scenarios require their own validation. A missing or invalid list causes **unfiltered forwarding**; a read failure drops the affected request and disables filtering until reboot. Keep an independent DNS resolver available.
 
-Example (merge into a complete ESPHome board configuration with a suitable partition as described below):
+## Installation
+
+Add the external component to a complete ESPHome configuration for an ESP32 using ESP-IDF. The board needs one or two suitably sized `dnshole` data partitions and network access to the DNShole Dashboard app. Use a component revision matching the app; the `stable` branch must contain that version.
+
+```yaml
+external_components:
+  - source: github://rufuswilson/HA-DNShole@stable
+    components: [dnshole]
+```
+
+For a local checkout, use this source instead, with the repository's `components` directory next to the ESPHome YAML file:
 
 ```yaml
 external_components:
   - source:
       type: local
       path: components
+```
 
+Add the component settings to the same configuration:
+
+```yaml
 dnshole:
   host: 192.168.1.xxx  # Generator server's LAN IPv4 address
   publisher_public_key: !secret dnshole_publisher_public_key
@@ -17,6 +31,12 @@ dnshole:
     - 1.1.1.1
     - 1.0.0.1
 ```
+
+See the [complete board example and setup guide](../../README.md#complete-board-example) for networking, partition configuration, and installation. The examples here are fragments, not complete device configurations.
+
+The component is covered by the project's [PolyForm Noncommercial License 1.0.0](../../LICENSE); third-party dependencies have their own terms.
+
+## Configuration and behavior
 
 The publisher key is optional. With it, copy the key from the app's Publication details into `secrets.yaml` as `dnshole_publisher_public_key` and provision the firmware over a trusted channel. The node verifies manifest signatures and enforces replay protection. If the key is omitted, signature verification and replay protection are excluded from the component build; updates are unauthenticated and an attacker on the network can replace a manifest and its list. SHA-256 and list format checks still detect mismatches and malformed lists, but do not authenticate them. Back up the app data including `signing-key.pem` and `sequence.txt` together; losing the key requires provisioning a new key on every node using verification. Restoring an old sequence can cause those nodes to reject updates. Node NVS retains replay protection across firmware updates; clearing it loses that protection. Existing lists are not retroactively authenticated when verification is enabled.
 
