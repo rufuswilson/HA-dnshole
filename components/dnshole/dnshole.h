@@ -3,6 +3,7 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
+#include "esphome/components/text_sensor/text_sensor.h"
 #include "core.h"
 #include "dns_tcp.h"
 #include "esp_partition.h"
@@ -40,7 +41,6 @@ class DnsHole : public Component {
  public:
   void add_upstream(uint32_t ip) { if (upstream_count_ < 4) upstream_[upstream_count_++] = ip; }
   void set_port(uint16_t port) { port_ = port; }
-  void set_seed(const uint8_t *data, size_t size) { seed_ = data; seed_size_ = size; }
   void set_reporting(uint32_t host, uint16_t port);
   void set_report_listen_port(uint16_t port) { report_listen_port_ = port; }
   void set_update_url(const char *url) { update_url_ = url; }
@@ -49,6 +49,7 @@ class DnsHole : public Component {
   void set_queries_sensor(sensor::Sensor *s) { queries_sensor_ = s; }
   void set_blocked_sensor(sensor::Sensor *s) { blocked_sensor_ = s; }
   void set_filtering_switch(FilteringSwitch *s) { filtering_switch_ = s; }
+  void set_list_installed_sensor(text_sensor::TextSensor *s) { list_installed_sensor_ = s; }
   void set_filtering_enabled(bool enabled) { filtering_enabled_.store(enabled); }
   void setup() override;
   void loop() override;
@@ -67,10 +68,10 @@ class DnsHole : public Component {
   bool update_once();
   bool load_active();
   bool hash_slot(int slot, uint8_t *digest);
+  uint64_t installed_time_for(const uint8_t *digest);
   void run();
   void report_loop();
   bool send_report();
-  bool seed_empty_partition(const esp_partition_t *partition);
   PartitionReader readers_[2];
   Store stores_[2]{Store(readers_[0]), Store(readers_[1])};
   const esp_partition_t *slots_[2]{};
@@ -83,6 +84,10 @@ class DnsHole : public Component {
   binary_sensor::BinarySensor *dns_status_{nullptr}, *filtering_status_{nullptr};
   sensor::Sensor *queries_sensor_{nullptr}, *blocked_sensor_{nullptr};
   FilteringSwitch *filtering_switch_{nullptr};
+  text_sensor::TextSensor *list_installed_sensor_{nullptr};
+  uint64_t installed_time_{0};  // Protected by list_mutex_.
+  uint64_t published_installed_time_{0};
+  bool installed_time_published_{false};
   uint32_t last_publish_{0};
   bool published_{false};
   bool digest_known_{false};
@@ -91,8 +96,6 @@ class DnsHole : public Component {
   uint32_t upstream_[4]{};
   size_t upstream_count_{0};
   uint16_t port_{53};
-  const uint8_t *seed_{nullptr};
-  size_t seed_size_{0};
   uint32_t report_host_{0};
   uint16_t report_port_{8080};
   uint16_t report_listen_port_{5354};

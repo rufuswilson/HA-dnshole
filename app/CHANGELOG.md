@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.6
+
+- Rename the Home Assistant app to DNSHole Dashboard.
+- Initialize a newly added second list partition from the active list when the published list has not changed, preserving an existing rollback copy.
+- Record the approximate list installation time using the generator's clock and expose it through an optional ESPHome entity.
+- Group DNSHole entity settings under `dnshole.entities`; flat entity settings are no longer supported.
+- Require current ESPHome component APIs, node report fields, and manifest timestamps. Update the app and node firmware together.
+- Remove the `test_domains` test seed option; lists are provisioned through the generator or manually.
+
 ## 0.5.5
 
 - Improved dashboard UX.

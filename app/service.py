@@ -319,20 +319,20 @@ class Generator:
         self.lock.release()
 
     def record_node(self, report, peer=None):
-        if not isinstance(report, dict) or not {"node", "partitions", "dns_port", "firmware"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state", "dns_port", "firmware"}:
+        if not isinstance(report, dict) or not {"node", "partitions", "dns_port", "firmware", "list_sha256", "update_state"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state", "dns_port", "firmware"}:
             raise ValueError("invalid node report")
         dns_port = report.get("dns_port")
         if type(dns_port) is not int or not 1 <= dns_port <= 65535:
             raise ValueError("invalid DNS port")
         node, partitions = report["node"], report["partitions"]
-        update_state = report.get("update_state")
-        if update_state is not None and update_state not in ("idle", "updating", "error"):
+        update_state = report["update_state"]
+        if update_state not in ("idle", "updating", "error"):
             raise ValueError("invalid update state")
-        digest = report.get("list_sha256")
+        digest = report["list_sha256"]
         if digest is not None and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
             raise ValueError("invalid list digest")
         refresh_port, refresh_token = report.get("refresh_port"), report.get("refresh_token")
-        if "can_update" in report and (type(report["can_update"]) is not bool or refresh_port is None):
+        if ("can_update" in report) != (refresh_port is not None) or ("can_update" in report and type(report["can_update"]) is not bool):
             raise ValueError("invalid update capability")
         if (refresh_port is None) != (refresh_token is None):
             raise ValueError("incomplete refresh endpoint")
@@ -584,7 +584,7 @@ def handler(generator, admin=False):
             if admin:
                 return self.send(200, Path(__file__).with_name("dashboard.html").read_bytes(), "text/html; charset=utf-8")
             if self.path == "/manifest.json" and generator.manifest:
-                return self.send(200, json.dumps(generator.manifest).encode(), "application/json")
+                return self.send(200, json.dumps({**generator.manifest, "served_at": int(time.time())}).encode(), "application/json")
             match = re.fullmatch(r"/blobs/([0-9a-f]{64})\.bin", self.path)
             if match:
                 try:

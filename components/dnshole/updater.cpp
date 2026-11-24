@@ -15,6 +15,9 @@ constexpr uint32_t META_MAGIC = 0x324c4845;
 constexpr int64_t DEADLINE_US = 300LL * 1000000;
 struct Record { uint32_t size; uint32_t count; uint8_t digest[32]; };
 struct Metadata { uint32_t magic; uint32_t active; Record slot[2]; };
+struct TimeRecord { uint8_t digest[32]; uint64_t installed; };
+struct Times { uint32_t magic; TimeRecord slot[2]; };
+constexpr uint32_t TIMES_MAGIC = 0x31544844;
 
 bool hash_partition(const esp_partition_t *p, uint32_t size, uint8_t *digest) {
   if (!p || !size || size > p->size || size > MAX_BLOB) return false;
@@ -47,6 +50,26 @@ bool save_metadata(const Metadata &meta) {
   if (nvs_open("dnshole_lists", NVS_READWRITE, &nvs) != ESP_OK) return false;
   bool ok = nvs_set_blob(nvs, "slots", &meta, sizeof(meta)) == ESP_OK && nvs_commit(nvs) == ESP_OK;
   nvs_close(nvs); return ok;
+}
+bool read_times(Times &times) {
+  nvs_handle_t nvs;
+  if (nvs_open("dnshole_lists", NVS_READONLY, &nvs) != ESP_OK) return false;
+  size_t len = sizeof(times);
+  esp_err_t err = nvs_get_blob(nvs, "times", &times, &len);
+  nvs_close(nvs);
+  return err == ESP_OK && len == sizeof(times) && times.magic == TIMES_MAGIC;
+}
+uint64_t find_time(const Times &times, const uint8_t *digest) {
+  for (const auto &record : times.slot)
+    if (record.installed && !memcmp(record.digest, digest, 32)) return record.installed;
+  return 0;
+}
+bool save_times(const Times &times) {
+  nvs_handle_t nvs;
+  if (nvs_open("dnshole_lists", NVS_READWRITE, &nvs) != ESP_OK) return false;
+  bool ok = nvs_set_blob(nvs, "times", &times, sizeof(times)) == ESP_OK && nvs_commit(nvs) == ESP_OK;
+  nvs_close(nvs);
+  return ok;
 }
 bool parse_digest(const char *s, uint8_t *out) {
   if (!s || strlen(s) != 64) return false;
@@ -81,13 +104,17 @@ void close_http(esp_http_client_handle_t c) { esp_http_client_close(c); esp_http
 bool DnsHole::hash_slot(int slot, uint8_t *digest) {
   return slot >= 0 && slot < 2 && hash_partition(slots_[slot], stores_[slot].size(), digest);
 }
+uint64_t DnsHole::installed_time_for(const uint8_t *digest) {
+  Times times{};
+  return read_times(times) ? find_time(times, digest) : 0;
+}
 
 bool DnsHole::load_active() {
   Metadata meta{};
   MetadataState state = read_metadata(meta);
   if (state == MetadataState::ERROR) return false;
   if (state == MetadataState::MISSING) {
-    // A pre-updater installation may have a manually provisioned first slot.
+    // A manually provisioned first slot can be adopted without metadata.
     if (slots_[0] && stores_[0].validate()) { active_ = 0; return true; }
     return false;
   }
@@ -138,16 +165,24 @@ bool DnsHole::update_once() {
   ok = ok && used == length && esp_http_client_is_complete_data_received(client);
   close_http(client);
   if (!ok) return false;
+  const int64_t manifest_received = esp_timer_get_time();
   manifest[used] = 0;
   cJSON *json = cJSON_ParseWithLength(manifest, used);
   if (!json) return false;
   uint32_t format, size, count; uint8_t expected[32]; char url[256]{};
   cJSON *url_item = cJSON_GetObjectItemCaseSensitive(json, "url");
   cJSON *hash_item = cJSON_GetObjectItemCaseSensitive(json, "sha256");
+  cJSON *time_item = cJSON_GetObjectItemCaseSensitive(json, "served_at");
+  uint64_t served_at = 0;
+  bool valid_time = cJSON_IsNumber(time_item) && std::isfinite(time_item->valuedouble) &&
+      time_item->valuedouble >= 946684800 && time_item->valuedouble <= 253402300000.0 &&
+      std::floor(time_item->valuedouble) == time_item->valuedouble;
+  if (valid_time)
+    served_at = static_cast<uint64_t>(time_item->valuedouble);
   ok = number(json, "format", format) && format == 2 && number(json, "size", size) && size >= 16 && size <= MAX_BLOB &&
        number(json, "count", count) && count <= MAX_COUNT && cJSON_IsString(url_item) &&
        url_item->valuestring && strlen(url_item->valuestring) < sizeof(url) && cJSON_IsString(hash_item) &&
-       parse_digest(hash_item->valuestring, expected);
+       parse_digest(hash_item->valuestring, expected) && valid_time;
   if (ok) strcpy(url, url_item->valuestring);
   cJSON_Delete(json);
   if (!ok) return false;
@@ -161,11 +196,50 @@ bool DnsHole::update_once() {
   MetadataState state = read_metadata(meta);
   if (state == MetadataState::ERROR) return false;
   if (state == MetadataState::MISSING) { meta.magic = META_MAGIC; meta.active = previous >= 0 ? previous : target; }
+  uint8_t previous_digest[32]{};
+  bool previous_digest_known = false;
   if (previous >= 0) {
+    // Records may refer to either physical slot after labels are reordered.
+    Metadata committed = meta;
     Record &old = meta.slot[previous];
     old.size = stores_[previous].size(); old.count = stores_[previous].count();
     if (!hash_partition(slots_[previous], old.size, old.digest)) return false;
-    if (currently_serving && old.size == size && old.count == count && !memcmp(old.digest, expected, 32)) return true;
+    memcpy(previous_digest, old.digest, sizeof(previous_digest));
+    previous_digest_known = true;
+    if (currently_serving && old.size == size && old.count == count && !memcmp(old.digest, expected, 32)) {
+      if (single_slot) return true;
+      // Keep an existing committed rollback version, even if it is older.
+      if (state == MetadataState::VALID) {
+        for (const Record &r : committed.slot) {
+          uint8_t digest[32];
+          if (r.size && hash_partition(slots_[target], r.size, digest) && !memcmp(digest, r.digest, 32) &&
+              stores_[target].validate() && stores_[target].size() == r.size && stores_[target].count() == r.count)
+            return true;
+        }
+      }
+      uint32_t erase_size = (size + 4095u) & ~4095u;
+      if (erase_size > slots_[target]->size) return false;
+      // Commit the surviving slot and invalidate the destination before any
+      // flash writes, so interruption always leaves a recoverable copy.
+      memset(&meta.slot[target], 0, sizeof(Record));
+      meta.active = previous;
+      if (!save_metadata(meta)) return false;
+      bool copied = esp_partition_erase_range(slots_[target], 0, erase_size) == ESP_OK;
+      uint8_t buffer[1024];
+      for (uint32_t pos = 0; copied && pos < size;) {
+        size_t n = size - pos; if (n > sizeof(buffer)) n = sizeof(buffer);
+        copied = esp_partition_read(slots_[previous], pos, buffer, n) == ESP_OK &&
+                 esp_partition_write(slots_[target], pos, buffer, n) == ESP_OK;
+        pos += n; vTaskDelay(1);
+      }
+      uint8_t digest[32];
+      if (!copied || !hash_partition(slots_[target], size, digest) || memcmp(digest, expected, 32) ||
+          !stores_[target].validate() || stores_[target].size() != size || stores_[target].count() != count) return false;
+      meta.slot[target] = old;
+      if (!save_metadata(meta)) return false;
+      ESP_LOGI(TAG, "Initialized second list slot with the current list");
+      return true;
+    }
   }
   // Open the transfer before invalidating any existing list.
   client = open_http(url, length);
@@ -202,8 +276,22 @@ bool DnsHole::update_once() {
   Record &record = meta.slot[target]; record.size = size; record.count = count; memcpy(record.digest, digest, 32);
   meta.active = target;
   if (!save_metadata(meta)) return false;
+  uint64_t installed = served_at ? served_at + static_cast<uint64_t>((esp_timer_get_time() - manifest_received) / 1000000) : 0;
+  Times old_times{}, times{};
+  times.magic = TIMES_MAGIC;
+  memcpy(times.slot[0].digest, digest, 32);
+  times.slot[0].installed = installed;
+  if (previous_digest_known && read_times(old_times)) {
+    memcpy(times.slot[1].digest, previous_digest, 32);
+    times.slot[1].installed = find_time(old_times, previous_digest);
+  }
+  if (!save_times(times)) {
+    ESP_LOGW(TAG, "Could not save list installation time");
+    installed = 0;
+  }
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
   active_ = target; serving_ = true;
+  installed_time_ = installed;
   memcpy(active_digest_, digest, sizeof(digest)); digest_known_ = true;
   xSemaphoreGive(list_mutex_);
   report_requested_.store(true);

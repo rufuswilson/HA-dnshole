@@ -35,12 +35,30 @@ class ConfigTest(unittest.TestCase):
             result = self.validate(ports)
             self.assertNotEqual(result.returncode, 0)
 
+    def test_rejects_removed_test_domains_option(self):
+        result = self.validate("  test_domains:\n    - ads.example.com\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test_domains", result.stdout + result.stderr)
+
     def test_host_is_required_and_must_be_unicast_ipv4(self):
         for host in ("", "  host: 0.0.0.0\n", "  host: example.com\n"):
             with self.subTest(host=host):
                 result = self.validate("", host=host)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("host", result.stdout + result.stderr)
+
+    def test_installation_time_sensor_needs_no_clock(self):
+        configured = self.validate("")
+        self.assertEqual(configured.returncode, 0, configured.stderr)
+
+    def test_grouped_entities_and_reject_flat_settings(self):
+        grouped = self.validate("")
+        self.assertEqual(grouped.returncode, 0, grouped.stderr)
+        self.assertIn("  entities:", grouped.stdout)
+        for key in ("status_dns", "status_filtering", "queries_received", "queries_blocked", "filtering", "list_installed"):
+            with self.subTest(key=key):
+                result = self.validate(f"  {key}:\n    name: Flat entity\n")
+                self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":

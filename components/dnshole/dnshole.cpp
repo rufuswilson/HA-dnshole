@@ -11,13 +11,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 
 namespace esphome { namespace dnshole {
 static const char *const TAG = "dnshole";
 static constexpr uint32_t TASK_STACK_BYTES = 8192;
 static constexpr uint32_t TIMEOUT_MS = 2000;
-static constexpr size_t SEED_PARTITION_SIZE = 65536;
-static constexpr size_t SEED_MAX_SIZE = 8192;
 static constexpr uint32_t REPORT_STACK_BYTES = 8192;
 
 void FilteringSwitch::write_state(bool state) {
@@ -35,6 +34,21 @@ void DnsHole::loop() {
   if (filtering_status_) filtering_status_->publish_state(listening_.load() && serving_.load() && filtering_enabled_.load());
   if (queries_sensor_) queries_sensor_->publish_state(queries_.load());
   if (blocked_sensor_) blocked_sensor_->publish_state(blocked_.load());
+  if (list_installed_sensor_ && list_mutex_) {
+    xSemaphoreTake(list_mutex_, portMAX_DELAY);
+    uint64_t installed = serving_ ? installed_time_ : 0;
+    xSemaphoreGive(list_mutex_);
+    if (!installed_time_published_ || installed != published_installed_time_) {
+      char text[32] = "Unknown";
+      time_t stamp = static_cast<time_t>(installed);
+      struct tm utc{};
+      if (installed && static_cast<uint64_t>(stamp) == installed && gmtime_r(&stamp, &utc))
+        strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%SZ", &utc);
+      list_installed_sensor_->publish_state(text);
+      published_installed_time_ = installed;
+      installed_time_published_ = true;
+    }
+  }
 }
 
 void DnsHole::set_reporting(uint32_t host, uint16_t port) {
@@ -298,41 +312,6 @@ static int udp_socket() {
   if (fd >= 0 && fcntl(fd, F_SETFL, O_NONBLOCK) < 0) { close(fd); return -1; }
   return fd;
 }
-bool DnsHole::seed_empty_partition(const esp_partition_t *partition) {
-  if (!seed_ || seed_size_ < 20 || seed_size_ > SEED_MAX_SIZE || !partition ||
-      partition->size != SEED_PARTITION_SIZE || partition->encrypted) {
-    ESP_LOGW(TAG, "Test seed requires an unencrypted 64 KiB dnshole* partition");
-    return false;
-  }
-  uint8_t buffer[256];
-  for (size_t pos = 0; pos < partition->size; pos += sizeof(buffer)) {
-    if (esp_partition_read(partition, pos, buffer, sizeof(buffer)) != ESP_OK) {
-      ESP_LOGE(TAG, "Cannot read test partition"); return false;
-    }
-    for (uint8_t byte : buffer) {
-      if (byte != 0xff) {
-        ESP_LOGW(TAG, "Partition is not empty; test seed not written"); return false;
-      }
-    }
-    vTaskDelay(1);
-  }
-  // Write the header last, so an interrupted write cannot look like a complete blob.
-  for (size_t pos = 20; pos < seed_size_;) {
-    size_t n = seed_size_ - pos;
-    if (n > sizeof(buffer)) n = sizeof(buffer);
-    memcpy(buffer, seed_ + pos, n);
-    if (esp_partition_write(partition, pos, buffer, n) != ESP_OK) {
-      ESP_LOGE(TAG, "Test seed write failed"); return false;
-    }
-    pos += n;
-  }
-  memcpy(buffer, seed_, 20);
-  if (esp_partition_write(partition, 0, buffer, 20) != ESP_OK) {
-    ESP_LOGE(TAG, "Test seed header write failed"); return false;
-  }
-  ESP_LOGI(TAG, "Wrote test seed; checking flash contents");
-  return true;
-}
 void DnsHole::run() {
   unsigned matching = 0;
   esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, nullptr);
@@ -351,18 +330,16 @@ void DnsHole::run() {
     ESP_LOGE(TAG, "Found more than two dnshole* data partitions; list storage disabled");
     slots_[0] = slots_[1] = nullptr;
   }
-  const esp_partition_t *partition = slots_[0];
   if (slots_[0]) ESP_LOGI(TAG, "List slot 0: %s", slots_[0]->label);
   if (slots_[1]) ESP_LOGI(TAG, "List slot 1: %s", slots_[1]->label);
   readers_[0].set(slots_[0]); readers_[1].set(slots_[1]);
-  if (!load_active()) {
-    if (seed_ && seed_empty_partition(partition) && stores_[0].validate()) active_ = 0;
-  }
+  load_active();
   uint8_t digest[32];
   bool known = active_ >= 0 && hash_slot(active_, digest);
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
   serving_ = active_ >= 0;
   digest_known_ = known;
+  installed_time_ = known ? installed_time_for(digest) : 0;
   if (known) memcpy(active_digest_, digest, sizeof(digest));
   xSemaphoreGive(list_mutex_);
   report_requested_.store(true);

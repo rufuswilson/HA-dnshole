@@ -6,4 +6,4 @@ This independent, host-side prototype exercises the project's provisional DHP2 c
 
 `dns.decide` accepts only one uncompressed question, with no extra sections, and produces an NXDOMAIN reply for blocked names; valid allowed queries are returned for forwarding. It drops EDNS, compressed, multi-question, oversized and otherwise unsupported packets. It does not check upstream responses, implement TCP, or claim recursion availability. These restrictions make it unsuitable as a general DNS resolver. Storage failures must be treated as errors, not as a negative match.
 
-Run `python -m unittest discover -s prototype/tests -v` from the repository root. No original ESP-Hole code is used.
+Run `python -m unittest discover -s prototype/tests -v` from the repository root.

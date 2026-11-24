@@ -23,16 +23,19 @@ external_components:
       type: local
       path: ../components
 dnshole:
-  status_dns:
-    name: DNS UDP Listener Running
-  status_filtering:
-    name: DNS Blocking Operational
-  queries_received:
-    name: DNS Queries Received
-  queries_blocked:
-    name: DNS Queries Blocked
-  filtering:
-    name: Block Listed Domains
+  entities:
+    status_dns:
+      name: DNS UDP Listener Running
+    status_filtering:
+      name: DNS Blocking Operational
+    queries_received:
+      name: DNS Queries Received
+    queries_blocked:
+      name: DNS Queries Blocked
+    filtering:
+      name: Block Listed Domains
+    list_installed:
+      name: DNS List Installed
   upstream:
     - 192.168.1.1
     - 1.1.1.1
@@ -42,6 +45,3 @@ dnshole:
     update: 8080
     reporting: 8080
     refresh: 5354
-  test_domains:
-    - ads.example.com
-    - tracking.example.net

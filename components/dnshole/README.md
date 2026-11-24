@@ -1,6 +1,6 @@
 # Experimental DNSHole ESPHome component
 
-This is an independently written prototype, not based on the original ESP-Hole source. It runs on ESP32 with ESP-IDF, validates DHP2 blocklists in flash, filters DNS suffixes, and forwards other queries to configured IPv4 resolvers. A missing or invalid list causes **unfiltered forwarding**; a read failure drops the affected request and disables filtering until reboot. It has not been tested on hardware and is not ready for use as a network's only resolver.
+It runs on ESP32 with ESP-IDF, validates DHP2 blocklists in flash, filters DNS suffixes, and forwards other queries to configured IPv4 resolvers. A missing or invalid list causes **unfiltered forwarding**; a read failure drops the affected request and disables filtering until reboot. It has not been tested on hardware and is not ready for use as a network's only resolver.
 
 Example (merge into a complete ESPHome board configuration with a suitable partition as described below):
 
@@ -10,17 +10,11 @@ external_components:
       type: local
       path: components
 
-esphome:
-  name: dnshole-dev
-
 dnshole:
-  host: 192.168.1.41  # Generator server's LAN IPv4 address
-  ports:
-    dns: 53
-    update: 8080
-    reporting: 8080
-    refresh: 5354
-  upstream: 1.1.1.1
+  host: 192.168.1.xxx  # Generator server's LAN IPv4 address
+  upstream:
+    - 1.1.1.1
+    - 1.0.0.1
 ```
 
 The component uses `esphome.name` as the device identity in the dashboard, including the MAC suffix when `name_add_mac_suffix` is enabled. Use a unique name starting with a lowercase letter or digit. `host` is required and must be the generator's literal unicast IPv4 address; it enables list updates and reporting. Configurations without it fail validation. The port settings shown are defaults; omit individual entries or the entire `ports` block to use them.
@@ -41,25 +35,48 @@ Optional native ESPHome entities can be exposed to Home Assistant using the API 
 ```yaml
 dnshole:
   upstream: 1.1.1.1
-  status_dns:
-    name: DNS UDP Listener Running
-  status_filtering:
-    name: DNS Blocking Operational
-  queries_received:
-    name: DNS Queries Received
-  queries_blocked:
-    name: DNS Queries Blocked
-  filtering:
-    name: Block Listed Domains
+  entities:
+    status_dns:
+      name: DNS UDP Listener Running
+    status_filtering:
+      name: DNS Blocking Operational
+    queries_received:
+      name: DNS Queries Received
+    queries_blocked:
+      name: DNS Queries Blocked
+    filtering:
+      name: Block Listed Domains
+    list_installed:
+      name: DNS List Installed
 ```
 
+Each entity is optional and must be configured under `dnshole.entities`.
+
+The component uses ESPHome's `request_http_client` and `include_builtin_idf_component` APIs. Configuration and code generation have been checked with ESPHome 2026.11.0.
+
 An empty published list contains no blocked domains and requires firmware with empty-list support. Older firmware rejects it and retains its previous list; update device firmware before relying on an empty list to disable blocking. Configure ESPHome's `api:` separately. DNS UDP Listener Running indicates that the UDP socket bound successfully, not that an upstream resolver is reachable. DNS Blocking Operational is on only when DNS is listening, blocking is enabled, and a validated list is available. The Block Listed Domains switch bypasses the list when off; queries are still forwarded. It defaults to on after each reboot. Counts are since boot: queries received counts supported, valid questions, while queries blocked counts list matches for which an NXDOMAIN response is attempted. Malformed packets and upstream retries are not counted. Counts are published approximately once a second, reset on reboot, and wrap at 2³²; ESPHome's floating-point sensor values lose single-query precision at high counts. Entities are optional and do not change the DNS protocol limitations described below.
+
+To expose the list installation time in Home Assistant, configure the ESPHome API and add the optional entity:
+
+```yaml
+api:
+
+dnshole:
+  host: 192.168.1.41
+  entities:
+    list_installed:
+      name: DNS List Installed
+```
+
+The optional text sensor shows the approximate installation time in UTC. The generator sends its current time with the manifest, and the node uses elapsed time to estimate when a newly downloaded list was validated and activated. No clock or time source is required on the node. The time depends on the generator host's clock and includes network latency; a manifest with a missing or invalid timestamp is rejected. The node stores the active and previous list times by digest in NVS. Manually provisioned lists have an unknown time. Checking an unchanged list or copying it to a second slot does not change its time. The time is advisory: NVS write failure or power loss between list activation and saving the time can leave it unknown or stale. The sensor is optional.
 
 Provide an ESP-IDF custom partition table with a data partition whose label starts with `dnshole` (for example, `dnshole_a`). Its size must hold the complete blob, up to 14 MiB. For manual provisioning, flash the generated `.bin` at the partition's actual offset while the device is stopped. Partition offsets and sizing depend on the board, firmware/OTA slots, and existing layout; no universal partition table is supplied. **Do not overwrite an existing installation without a backup and verified layout.** At boot the component validates the format in flash; the final DHP2 offset determines the blob length, and remaining partition bytes are ignored. The provisioning operator must verify a manually provisioned blob digest independently. Use an independent upstream to avoid a resolver loop.
 
 To enable updates, provide an **unencrypted**, erase-aligned data partition whose name starts with `dnshole` and is large enough for the complete list. For rollback protection, provide a second matching partition with enough capacity, for example `dnshole_a` and `dnshole_b`. Configure `host` as in the example above.
 
 The component polls at startup and hourly, retrying failures after one minute. It detects one or two data partitions whose labels start with `dnshole` (case-sensitive), sorts them by label, accepts format 2 manifests over HTTP, enforces the advertised length and actual target partition capacity, and verifies the SHA-256 and full format from flash before saving the active slot in NVS. With two slots, DNS continues using the previous list during an update, and boot can fall back to the previous committed list. **With only one slot, the updater overwrites the current list; filtering is disabled during the write, and a failure or power loss can leave the node forwarding without filtering until a later successful update.** The updater marks the slot invalid before erasing it, so an interrupted write is not activated on restart. Without saved slot metadata, an existing valid list in the first matching partition is adopted on the first update. More than two matching partitions are treated as an ambiguous configuration and list storage is disabled. Changing the partition table requires a verified full-flash migration and backup. Ensure NVS is retained across firmware updates. HTTP and its digest do not authenticate the publisher, so restrict distribution to a trusted network. The updater requires a Content-Length response and does not follow redirects or accept chunked transfers. A download has a five-minute deadline and five-second HTTP operation timeout. This functionality has not been tested on hardware.
+
+When a second slot is added and the published list still matches the active list, the next successful list check copies the active list to the new slot if it does not already contain a committed list. The active slot remains in use while the copy is written and checked. An existing committed older list is retained as a rollback copy. The copy requires a configured update host and a reachable, valid manifest; failures are retried on the usual schedule. The new partition must be unencrypted and large enough for the list. Adding a partition still requires the verified migration described above; the updater does not move partitions or preserve data displaced by a changed layout.
 
 ESP-IDF defaults to a limited number of sockets. For a starting point when using concurrency, merge the following into the board configuration and adjust it for other network services and available memory:
 
@@ -73,26 +90,7 @@ esp32:
 
 This limit is shared with all other network components and does not guarantee that the device has enough memory for every socket. Measure the actual workload on the target device.
 
-For a small test without a separate binary upload, declare a 64 KiB unencrypted partition and opt into first-boot provisioning:
-
-```yaml
-esp32:
-  # Preserve the board's other esp32 settings here.
-  partitions:
-    - name: dnshole
-      type: data
-      subtype: 0x40
-      size: 0x10000
-
-dnshole:
-  upstream: 1.1.1.1
-  host: 192.168.1.41  # Generator server's LAN IPv4 address
-  test_domains:
-    - ads.example.com
-    - tracking.example.net
-```
-
-Use a full serial factory flash when changing a partition layout and retain recovery access. Creating the partition changes the partition table and available firmware space; it can invalidate existing data. The seed supports 1–32 ASCII domains and at most 8192 encoded bytes. It is embedded in firmware and is written only if the entire 64 KiB partition is erased; existing or partially written data is never overwritten or erased. A valid existing list takes precedence, even if YAML changes. If a write is interrupted, manually recover or erase the dedicated partition before retrying. The seed is validated from flash before use. This is a test facility, not an updater or an atomic storage mechanism.
+Use a full serial factory flash when changing a partition layout and retain recovery access. Creating the partition changes the partition table and available firmware space; it can invalidate existing data.
 
 A separate task sends an unauthenticated HTTP partition report at startup and every five minutes. It also listens on UDP port 5354 by default (configurable with `ports.refresh`) for report and list-check requests from the generator. The generator sends requests to the source IPv4 address of the latest report; routing, NAT and firewalls must allow the generator to reach that address and UDP port. A per-boot token included in the report reduces accidental requests but is sent over unauthenticated HTTP and is not authentication against someone on the network. Restrict both directions to a trusted network. Requests are best-effort: the dashboard counts datagrams sent, not device acknowledgements. A list-check request triggers the usual inactive-slot or single-slot update, including validation and the documented single-slot risk. Restrict the generator port to a trusted network. Reports include the SHA-256 of the currently active validated list when available and expose partition labels, addresses and sizes. They can be spoofed, are held in generator memory only, and become stale after 15 minutes. The dashboard shows the first 24 characters as the list version and compares the complete reported digest to the published digest. A matching current report is green, a different digest is red, an updating device shows a rotating icon, and a stale or missing report, absent digest or absent publication is unknown. The list-status icon can request a list check for that device; its tooltip shows the reported version and action. A separate drive icon shows whether the published artifact fits, including a warning when space is low. The dashboard also compares the current artifact size to the smallest matching data partition when one or two exist, but this is only an advisory size check: the updater independently checks the target slot and artifact before activation. If a table has more than 32 entries or unsupported label characters, it is not reported.
 

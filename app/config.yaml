@@ -1,5 +1,5 @@
-name: DNSHole Blocklist Generator
-version: "0.5.5"
+name: DNSHole Dashboard
+version: "0.5.6"
 slug: dnshole_generator
 description: Generate domain blocklists for DNSHole nodes
 arch:
