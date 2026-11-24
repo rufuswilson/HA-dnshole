@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- Made dnshole.host compulsory in configuration
+
 ## 0.5.2
 
 - Rename the app and ESPHome component to DNSHole, including configuration, partition labels, storage, and protocol identifiers. Existing installations require reprovisioning.

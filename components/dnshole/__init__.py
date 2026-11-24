@@ -37,7 +37,7 @@ def validate_test_domains(value):
 
 
 def validate_endpoints(config):
-    if 'host' in config and not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,31}', CORE.name):
+    if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,31}', CORE.name):
         raise cv.Invalid('esphome name must start with a lowercase letter or digit for reporting')
     return config
 
@@ -46,7 +46,7 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema({
         cv.GenerateID(): cv.declare_id(DnsHole),
         cv.Optional('upstream', default=['1.1.1.1']): cv.All(cv.ensure_list(upstream), cv.Length(min=1, max=4)),
-        cv.Optional('host'): upstream,
+        cv.Required('host'): upstream,
         cv.Optional('ports', default={}): cv.Schema({
             cv.Optional('dns', default=53): cv.port,
             cv.Optional('update', default=8080): cv.port,
@@ -67,8 +67,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    # The updater is compiled even when host is omitted. Modern ESPHome
-    # excludes these built-in IDF components unless an integration requests them.
+    # Modern ESPHome excludes these IDF components unless an integration requests them.
     if hasattr(esp32, 'request_http_client'):
         esp32.request_http_client()
     elif hasattr(esp32, 'include_builtin_idf_component'):
@@ -92,11 +91,10 @@ async def to_code(config):
         control = await switch.new_switch(switch_config)
         cg.add(control.set_parent(var))
         cg.add(var.set_filtering_switch(control))
-    if 'host' in config:
-        host = config['host']
-        cg.add(var.set_update_url(f"http://{ipaddress.IPv4Address(host)}:{ports['update']}/manifest.json"))
-        cg.add(var.set_reporting(host, ports['reporting']))
-        cg.add(var.set_report_listen_port(ports['refresh']))
+    host = config['host']
+    cg.add(var.set_update_url(f"http://{ipaddress.IPv4Address(host)}:{ports['update']}/manifest.json"))
+    cg.add(var.set_reporting(host, ports['reporting']))
+    cg.add(var.set_report_listen_port(ports['refresh']))
     if 'test_domains' in config:
         seed = encode_seed(config['test_domains'])
         data = cg.progmem_array(config['seed_id'], list(seed))

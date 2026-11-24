@@ -9,11 +9,12 @@ import unittest
 
 @unittest.skipUnless(importlib.util.find_spec("esphome"), "ESPHome is not installed")
 class ConfigTest(unittest.TestCase):
-    def validate(self, replacement):
+    def validate(self, replacement, host="  host: 192.168.1.2\n"):
         root = Path(__file__).resolve().parent
         fixture = (root / "validate.yaml").read_text(encoding="utf-8")
         fixture = fixture.replace("path: ../components", "path: " + (root.parent / "components").as_posix())
         fixture = fixture.replace("  ports:\n    dns: 53\n    update: 8080\n    reporting: 8080\n    refresh: 5354\n", replacement)
+        fixture = fixture.replace("  host: 192.168.1.2\n", host)
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "config.yaml"
             config.write_text(fixture, encoding="utf-8")
@@ -33,6 +34,13 @@ class ConfigTest(unittest.TestCase):
         for ports in ("  ports:\n    refresh: 53\n", "  reporting: 8080\n"):
             result = self.validate(ports)
             self.assertNotEqual(result.returncode, 0)
+
+    def test_host_is_required_and_must_be_unicast_ipv4(self):
+        for host in ("", "  host: 0.0.0.0\n", "  host: example.com\n"):
+            with self.subTest(host=host):
+                result = self.validate("", host=host)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("host", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
