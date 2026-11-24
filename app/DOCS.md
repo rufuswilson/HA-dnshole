@@ -1,0 +1,33 @@
+# DNShole Dashboard documentation
+
+## Installation and setup
+
+DNShole requires Home Assistant OS or a supervised installation, and an ESP32 configured with the DNShole ESPHome component. The app is built locally by Supervisor.
+
+1. Add `https://github.com/rufuswilson/HA-DNShole` as an app repository in **Settings > Apps > Install app > Repositories**.
+2. Install and start **DNShole Dashboard**, then open its web interface.
+3. Under **Lists & allowlist**, select a source and choose **Save and refresh**. All presets are initially off.
+4. Configure your ESPHome device with the DNShole component and an address and port it can reach for the app. Copy the publisher public key from **Publication details** into ESPHome's `secrets.yaml`, and configure the component to use it.
+
+See the [project setup guide and ESPHome examples](https://github.com/rufuswilson/HA-DNShole#configure-and-run) for the full procedure, board-specific configuration, and partition sizing. The published list must fit the device's list partitions. The project is experimental; keep an independent DNS resolver available.
+
+## App configuration
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `advertised_url` | `auto` | Detect the host IPv4 address and mapped port, or specify an HTTP origin reachable by devices, such as `http://192.168.1.2:8080`. |
+| `refresh_hours` | `24` | Interval between scheduled refreshes, from 1 to 168 hours. |
+| `retain_publications` | `5` | Number of recent successful publications to retain, from 1 to 50. |
+| `allow_private_sources` | `false` | Allow blocklist sources on private networks when enabled. |
+
+The dashboard manages sources and allowlist entries. The app also refreshes on startup. See the [project documentation](https://github.com/rufuswilson/HA-DNShole#configure-and-run) for source formats, limits, and retention details.
+
+## Network and backups
+
+Port `8080/tcp` serves updates and reports on the trusted LAN. Port `8081/tcp` is an optional separate reporting port. Reports and refresh requests are unauthenticated; restrict access to a trusted network. The dashboard is available through Home Assistant ingress.
+
+The app creates a signing key and sequence for authenticated updates. Configure the publisher public key on each node; without it, updates are unauthenticated and lack replay protection. Back up the app's private data, including `signing-key.pem` and `sequence.txt`, together. Losing the key requires provisioning a new key on each node; restoring an older sequence can cause nodes to reject updates. Uninstalling removes private app data even when the configuration folder is retained.
+
+## Troubleshooting
+
+Check the app logs and the dashboard's publication status if a refresh fails. Required sources must succeed; failed optional sources can be omitted. If devices cannot download updates, check their configured host and port, the app's advertised URL, network access, and available partition space. For additional details, see the [project documentation](https://github.com/rufuswilson/HA-DNShole).

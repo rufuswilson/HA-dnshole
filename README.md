@@ -2,7 +2,13 @@
 
 DNShole generates blocklists in Home Assistant and distributes them to an ESPHome DNS component running on an ESP32. The app and component are running in a real Home Assistant Supervisor and ESP32 deployment. The project remains experimental; keep an independent DNS resolver available.
 
-The project code may be used and configured for your own devices under the terms in [LICENSE](LICENSE), including making the copies needed to obtain, install, build, and run it. The license does not grant permission to modify or redistribute the project code. Third-party materials and blocklists have their own terms.
+Install [DNShole Dashboard](app/README.md) by adding `https://github.com/rufuswilson/HA-DNShole` as a Home Assistant app repository. See [Configure and run](#configure-and-run) for setup instructions.
+
+The project code is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). It permits use, modification, and redistribution for permitted noncommercial purposes, subject to its terms. The license also permits use by certain nonprofit, educational, and government organizations. Third-party materials and blocklists have their own terms.
+
+Required Notice: Copyright (c) DNShole contributors.
+
+If you find DNShole useful, you can [support the project](https://wise.com/pay/me/cedricd38).
 
 ## Minimal ESPHome configuration
 
@@ -58,7 +64,7 @@ dnshole:
     - 1.0.0.1
 ```
 
-Start the DNShole app and publish a list that fits both 64 KiB list partitions. Copy the publisher public key from the dashboard's **Publication details** into ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, then build and install the node firmware. The key enables signature verification and replay protection for updates. If you omit `publisher_public_key`, updates are unauthenticated and lack replay protection; anyone able to replace the manifest and list can supply an arbitrary list. These small partitions are intended for testing and many real blocklists will not fit; use a device with more flash and a suitably sized layout for larger lists. The two slots allow rollback; a single slot may be used with the limitations described in the [component documentation](components/dnshole/README.md). Changing a partition table requires a verified full-flash migration and backup.
+Start the DNShole app and publish a list that fits both 1,179,648-byte list partitions. Copy the publisher public key from the dashboard's **Publication details** into ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, then build and install the node firmware. The key enables signature verification and replay protection for updates. If you omit `publisher_public_key`, updates are unauthenticated and lack replay protection; anyone able to replace the manifest and list can supply an arbitrary list. These small partitions are intended for testing and many real blocklists will not fit; use a device with more flash and a suitably sized layout for larger lists. The two slots allow rollback; a single slot may be used with the limitations described in the [component documentation](components/dnshole/README.md). Changing a partition table requires a verified full-flash migration and backup.
 
 ## Complete board example
 
