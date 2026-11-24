@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Preserve dashboard list settings when uninstalling the app while keeping its configuration folder. Existing settings are migrated on startup.
+
 ## 0.6.0
 
 - Sign manifests with ECDSA P-256 and verify them on nodes using a pinned publisher public key and persistent sequence-based replay protection. Configure the key and update each node's firmware; older firmware does not verify signatures.

@@ -117,6 +117,8 @@ vm.runInNewContext(script, context);
   await new Promise(setImmediate);
   assert.equal(elements.get('settings-groups').children.length, 1);
   assert.equal(elements.get('settings-checks').children.length, 1);
+  assert.equal(elements.get('settings-groups').children[0].children[0].value, 'Pro');
+  assert.equal(elements.get('settings-checks').children[0].children[0].checked, true);
   assert.equal(elements.get('allowlist').value, 'example.com');
   await elements.get('settings-form').listeners.submit({preventDefault(){}});
   const saved = requests.findLast(request => request.url.endsWith('/settings') && request.options.method === 'POST');

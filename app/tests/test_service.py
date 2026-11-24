@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 from pathlib import Path
 import struct
 import sys
@@ -213,6 +214,41 @@ class ContractTests(unittest.TestCase):
                     server.shutdown(); server.server_close()
                 for thread in threads:
                     thread.join()
+
+    def test_retained_settings_are_available_after_reinstall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            config = Path(tmp) / "app_config"
+            settings = {"hagezi": {"multi_list": "Pro", "fake": True},
+                        "sources": [{"url": "https://example.com/list", "required": True}],
+                        "allowlist": ["example.com"]}
+            service.Generator({}, data, config).save_settings(settings)
+            # Supervisor removes private app data but retains the public config folder.
+            shutil.rmtree(data)
+            restored = service.Generator({}, data, config)
+            admin = service.ThreadingHTTPServer(("127.0.0.1", 0), service.handler(restored, True))
+            thread = threading.Thread(target=admin.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with urlopen(f"http://127.0.0.1:{admin.server_port}/ingress/settings") as response:
+                    self.assertEqual(json.load(response)["settings"], settings)
+                self.assertEqual(len(service.configured_sources(restored.settings)), 3)
+            finally:
+                admin.shutdown()
+                admin.server_close()
+                thread.join()
+
+    def test_legacy_settings_migrate_once_and_retained_config_takes_precedence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data, config = Path(tmp) / "data", Path(tmp) / "app_config"
+            legacy = {"hagezi": {"multi_list": "Light", "popup_ads": True}, "sources": [], "allowlist": []}
+            service.Generator({}, data).save_settings(legacy)
+            migrated = service.Generator({}, data, config)
+            self.assertEqual(migrated.settings, legacy)
+            self.assertEqual(json.loads((config / "settings.json").read_text(encoding="utf-8")), legacy)
+            updated = {"hagezi": {}, "sources": [], "allowlist": []}
+            migrated.save_settings(updated)
+            self.assertEqual(service.Generator({}, data, config).settings, updated)
 
     def test_domain_query_and_admin_endpoint(self):
         with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as dns:

@@ -309,16 +309,27 @@ def atomic_write(path, data):
 
 
 class Generator:
-    def __init__(self, config, directory):
+    def __init__(self, config, directory, settings_directory=None):
         self.config, self.directory = config, Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
+        self.settings_directory = Path(settings_directory) if settings_directory is not None else self.directory
+        self.settings_directory.mkdir(parents=True, exist_ok=True)
         self.signing_key = signing_key(self.directory)
         self.public_key = self.signing_key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint).hex()
         self.lock = threading.Lock()
         self.settings = {"hagezi": config.get("hagezi", {}), "sources": config.get("sources", []), "allowlist": config.get("allowlist", [])}
         self.published_settings_digest = None
         try:
-            self.settings = validate_settings(json.loads((self.directory / "settings.json").read_text(encoding="utf-8")))
+            settings_path = self.settings_directory / "settings.json"
+            try:
+                saved = settings_path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                if self.settings_directory == self.directory:
+                    raise
+                saved = (self.directory / "settings.json").read_text(encoding="utf-8")
+                clean = validate_settings(json.loads(saved))
+                atomic_write(settings_path, json.dumps(clean, ensure_ascii=False).encode("utf-8"))
+            self.settings = validate_settings(json.loads(saved))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, RecursionError) as exc:
@@ -377,7 +388,7 @@ class Generator:
         if not self.lock.acquire(blocking=False):
             raise BlockingIOError("Wait for the current refresh to finish")
         try:
-            atomic_write(self.directory / "settings.json", json.dumps(clean, ensure_ascii=False).encode("utf-8"))
+            atomic_write(self.settings_directory / "settings.json", json.dumps(clean, ensure_ascii=False).encode("utf-8"))
             self.settings = clean
             if start_refresh:
                 threading.Thread(target=self.refresh, kwargs={"lock_held": True}, daemon=True).start()
@@ -800,7 +811,7 @@ def main():
     with open(os.environ.get("OPTIONS_PATH", "/data/options.json"), encoding="utf-8") as f:
         config = json.load(f)
     config = {key: config[key] for key in ("advertised_url", "allow_private_sources", "refresh_hours", "retain_publications") if key in config}
-    generator = Generator(config, os.environ.get("DATA_PATH", "/data/artifacts"))
+    generator = Generator(config, os.environ.get("DATA_PATH", "/data/artifacts"), os.environ.get("SETTINGS_PATH", "/app_config"))
     def scheduler():
         failures = 0
         while True:

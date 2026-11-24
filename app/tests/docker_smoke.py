@@ -37,16 +37,17 @@ def main():
         root = Path(tmp)
         (root / "fixture").mkdir()
         (root / "data").mkdir()
+        (root / "app_config").mkdir()
         (root / "fixture" / "hosts.txt").write_text("".join(f"0.0.0.0 d{i}.example.com\n" for i in range(10000)), encoding="utf-8")
         config = {"advertised_url": "http://127.0.0.1:8080", "allow_private_sources": True, "refresh_hours": 24}
         (root / "data" / "artifacts").mkdir()
         settings = {"hagezi": {}, "sources": [{"url": f"http://{source}:8000/hosts.txt", "required": True}], "allowlist": []}
-        (root / "data" / "artifacts" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+        (root / "app_config" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
         (root / "data" / "options.json").write_text(json.dumps(config), encoding="utf-8")
         try:
             docker("network", "create", name)
             docker("run", "-d", "--name", source, "--network", name, "--mount", f"type=bind,src={root / 'fixture'},dst=/fixture,readonly", "--entrypoint", "python", IMAGE, "-m", "http.server", "8000", "--directory", "/fixture")
-            docker("run", "-d", "--name", app, "--network", name, "-p", "127.0.0.1::8080", "-p", "127.0.0.1::8081", "-p", "127.0.0.1::8099", "--mount", f"type=bind,src={root / 'data'},dst=/data", IMAGE)
+            docker("run", "-d", "--name", app, "--network", name, "-p", "127.0.0.1::8080", "-p", "127.0.0.1::8081", "-p", "127.0.0.1::8099", "--mount", f"type=bind,src={root / 'data'},dst=/data", "--mount", f"type=bind,src={root / 'app_config'},dst=/app_config", IMAGE)
             ports = {}
             for port in (8080, 8081, 8099):
                 ports[port] = int(docker("port", app, str(port)).stdout.strip().rsplit(":", 1)[1])
