@@ -1,7 +1,7 @@
-name: ESP-Hole Blocklist Generator
-version: "0.5.1"
-slug: esp_hole_generator
-description: Generate domain blocklists for ESP-Hole nodes
+name: DNSHole Blocklist Generator
+version: "0.5.2"
+slug: dnshole_generator
+description: Generate domain blocklists for DNSHole nodes
 arch:
   - aarch64
   - amd64
@@ -15,8 +15,10 @@ ingress_port: 8099
 panel_icon: mdi:shield-check
 ports:
   8080/tcp: 8080
+  8081/tcp: null
 ports_description:
-  8080/tcp: Unauthenticated blocklist distribution (trusted LAN only)
+  8080/tcp: Blocklist updates and reports (trusted LAN only)
+  8081/tcp: Optional separate reporting port (trusted LAN only)
 options:
   advertised_url: "auto"
   refresh_hours: 24

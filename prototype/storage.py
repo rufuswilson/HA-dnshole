@@ -24,7 +24,7 @@ class Store:
         if not 20 <= self.size <= MAX_BLOB:
             raise InvalidStore('invalid size')
         magic, self.count, self.blocks = struct.unpack('<4sII', self._read(0, 12))
-        if (magic != b'EHP2' or not 1 <= self.count <= MAX_DOMAINS
+        if (magic != b'DHP2' or not 1 <= self.count <= MAX_DOMAINS
                 or self.blocks != (self.count + BLOCK - 1) // BLOCK
                 or (expected_count is not None and self.count != expected_count)):
             raise InvalidStore('invalid header')

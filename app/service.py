@@ -137,7 +137,7 @@ def validate_settings(settings):
         raise ValueError("Invalid allowlist domain")
     clean = {"hagezi": dict(selected), "sources": [dict(x) for x in sources], "allowlist": [normalize(x) for x in allowlist]}
     expanded = configured_sources(clean)
-    if len(expanded) > 100 or not any(source["required"] for source in expanded):
+    if len(expanded) > 100 or (expanded and not any(source["required"] for source in expanded)):
         raise ValueError("Select at least one required source, with at most 100 sources in total")
     return clean
 
@@ -236,7 +236,7 @@ def fetch(url, allow_private):
         target = parts.path or "/"
         if parts.query:
             target += "?" + parts.query
-        conn.request("GET", target, headers={"Accept-Encoding": "identity", "User-Agent": "ESP-Hole-App/0.1"})
+        conn.request("GET", target, headers={"Accept-Encoding": "identity", "User-Agent": "DNSHole-App/0.1"})
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError(f"source returned HTTP {response.status} (redirects are disabled)")
@@ -393,7 +393,7 @@ class Generator:
             node["can_refresh"] = bool(node.pop("refresh_endpoint"))
             update_supported = node.pop("update_supported")
             node["can_update"] = node["can_refresh"] and update_supported
-            slots = [p["size"] for p in node["partitions"] if p["name"].startswith("esphole") and p["type"] == 1]
+            slots = [p["size"] for p in node["partitions"] if p["name"].startswith("dnshole") and p["type"] == 1]
             node["capacity"] = min(slots) if 1 <= len(slots) <= 2 else None
             node["fits"] = (size <= min(node["capacity"], blocklist_format.MAX_BLOB_SIZE) if size is not None and node["capacity"] is not None
                             and not node["stale"] else None)
@@ -437,7 +437,7 @@ class Generator:
                 sock.settimeout(1)
                 for address, port, token in endpoints:
                     try:
-                        sock.sendto((("ESPHOLE_UPDATE_V1 " if update else "ESPHOLE_REPORT_V1 ") + token).encode("ascii"), (address, port))
+                        sock.sendto((("DNSHOLE_UPDATE_V1 " if update else "DNSHOLE_REPORT_V1 ") + token).encode("ascii"), (address, port))
                         sent += 1
                     except OSError:
                         failed += 1
@@ -454,7 +454,7 @@ class Generator:
             if (m["version"] != digest[:24] or not isinstance(m["url"], str) or
                 not m["url"].endswith("/blobs/" + digest + ".bin") or
                 type(m["count"]) is not int or type(m["size"]) is not int or
-                not MIN_COUNT <= m["count"] <= MAX_COUNT or not 0 < m["size"] <= blocklist_format.MAX_BLOB_SIZE):
+                not (m["count"] == 0 or MIN_COUNT <= m["count"] <= MAX_COUNT) or not 0 < m["size"] <= blocklist_format.MAX_BLOB_SIZE):
                 raise ValueError("invalid manifest")
             if (self.directory / (digest + ".bin")).stat().st_size != m["size"]:
                 raise ValueError("invalid artifact size")
@@ -484,7 +484,7 @@ class Generator:
         try:
             settings = self.settings
             sources = configured_sources(settings)
-            if not sources or len(sources) > 100 or not any(s.get("required") for s in sources):
+            if len(sources) > 100 or (sources and not any(s.get("required") for s in sources)):
                 raise ValueError("configure at least one required source")
             address = self.advertised_address(force=True)
             if address["error"]:
@@ -515,7 +515,7 @@ class Generator:
                 statuses.append(f"{source['name']}: {len(domains) - before} new domains")
                 results.append({"name": source["name"], "state": "ok", "count": len(domains) - before})
                 self.source_results = list(results)
-            blob = finish_blob(domains)
+            blob = finish_blob(domains) if sources else blocklist_format.encode(set())
             if sum(1 for _ in blocklist_format.decode(blob, normalize)) != len(domains):
                 raise ValueError("artifact self-test failed")
             digest = hashlib.sha256(blob).hexdigest()
@@ -669,6 +669,18 @@ def handler(generator, admin=False):
     return Handler
 
 
+def create_lan_servers(generator, host="0.0.0.0", ports=(8080, 8081)):
+    servers = []
+    try:
+        for port in ports:
+            servers.append(ThreadingHTTPServer((host, port), handler(generator)))
+    except OSError:
+        for server in servers:
+            server.server_close()
+        raise
+    return servers
+
+
 def main():
     with open(os.environ.get("OPTIONS_PATH", "/data/options.json"), encoding="utf-8") as f:
         config = json.load(f)
@@ -679,7 +691,8 @@ def main():
             generator.refresh()
             time.sleep(max(1, int(config.get("refresh_hours", 24))) * 3600)
     threading.Thread(target=scheduler, daemon=True).start()
-    threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", 8080), handler(generator)).serve_forever, daemon=True).start()
+    for server in create_lan_servers(generator):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8099), handler(generator, True)).serve_forever()
 
 

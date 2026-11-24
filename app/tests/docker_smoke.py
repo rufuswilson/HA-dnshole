@@ -10,8 +10,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-IMAGE = os.environ.get("ESPHOLE_TEST_IMAGE", "esphole-ha-test:local")
-name = "esphole-test-" + uuid.uuid4().hex[:10]
+IMAGE = os.environ.get("DNSHOLE_TEST_IMAGE", "dnshole-ha-test:local")
+name = "dnshole-test-" + uuid.uuid4().hex[:10]
 source, app = name + "-source", name + "-app"
 
 
@@ -46,9 +46,9 @@ def main():
         try:
             docker("network", "create", name)
             docker("run", "-d", "--name", source, "--network", name, "--mount", f"type=bind,src={root / 'fixture'},dst=/fixture,readonly", "--entrypoint", "python", IMAGE, "-m", "http.server", "8000", "--directory", "/fixture")
-            docker("run", "-d", "--name", app, "--network", name, "-p", "127.0.0.1::8080", "-p", "127.0.0.1::8099", "--mount", f"type=bind,src={root / 'data'},dst=/data", IMAGE)
+            docker("run", "-d", "--name", app, "--network", name, "-p", "127.0.0.1::8080", "-p", "127.0.0.1::8081", "-p", "127.0.0.1::8099", "--mount", f"type=bind,src={root / 'data'},dst=/data", IMAGE)
             ports = {}
-            for port in (8080, 8099):
+            for port in (8080, 8081, 8099):
                 ports[port] = int(docker("port", app, str(port)).stdout.strip().rsplit(":", 1)[1])
             distribution = f"http://127.0.0.1:{ports[8080]}"
             admin = f"http://127.0.0.1:{ports[8099]}"
@@ -56,7 +56,11 @@ def main():
             blob = wait_for(distribution + "/blobs/" + manifest["sha256"] + ".bin")
             assert manifest["format"] == 2 and manifest["count"] == 10000 and manifest["size"] == len(blob)
             assert hashlib.sha256(blob).hexdigest() == manifest["sha256"]
-            assert b"ESP-Hole blocklist" in wait_for(admin + "/")
+            report = json.dumps({"node": "smoke-test", "dns_port": 53, "partitions": []}).encode()
+            request = urllib.request.Request(f"http://127.0.0.1:{ports[8081]}/node-report", data=report, method="POST")
+            with urllib.request.urlopen(request, timeout=2) as response:
+                assert response.status == 204
+            assert b"DNSHole blocklist" in wait_for(admin + "/")
             assert wait_for(admin + "/health") == b"ok"
             docker("stop", source)
             docker("restart", app)

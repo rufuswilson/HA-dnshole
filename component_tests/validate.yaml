@@ -1,15 +1,16 @@
 esphome:
-  name: esphole-test
+  name: dnshole-test
+  name_add_mac_suffix: true
 esp32:
   board: esp32-c3-devkitm-1
   framework:
     type: esp-idf
   partitions:
-    - name: esphole
+    - name: dnshole
       type: data
       subtype: 0x40
       size: 0x10000
-    - name: esphole_b
+    - name: dnshole_b
       type: data
       subtype: 0x41
       size: 0x10000
@@ -21,7 +22,7 @@ external_components:
   - source:
       type: local
       path: ../components
-esp_hole:
+dnshole:
   status_dns:
     name: DNS UDP Listener Running
   status_filtering:
@@ -35,11 +36,12 @@ esp_hole:
   upstream:
     - 192.168.1.1
     - 1.1.1.1
-  update_url: http://192.168.1.2:8080/manifest.json
-  reporting:
-    host: 192.168.1.2
-    port: 8080
-    node: esphole-test
+  host: 192.168.1.2
+  ports:
+    dns: 53
+    update: 8080
+    reporting: 8080
+    refresh: 5354
   test_domains:
     - ads.example.com
     - tracking.example.net

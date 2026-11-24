@@ -1,4 +1,4 @@
-"""Build a small EHP2 seed from explicit configuration names."""
+"""Build a small DHP2 seed from explicit configuration names."""
 import re
 import struct
 
@@ -33,7 +33,7 @@ def encode_seed(values):
         data.extend((prefix, len(suffix)))
         data.extend(suffix)
         previous = name
-    blob = struct.pack("<4sIIII", b"EHP2", len(names), 1, 0, len(data)) + data
+    blob = struct.pack("<4sIIII", b"DHP2", len(names), 1, 0, len(data)) + data
     if len(blob) > MAX_SEED_BYTES:
         raise ValueError("test blocklist exceeds 8192 bytes")
     return bytes(blob)

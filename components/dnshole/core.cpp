@@ -1,7 +1,7 @@
 #include "core.h"
 #include <string.h>
 
-namespace esphome { namespace esp_hole {
+namespace esphome { namespace dnshole {
 bool Store::read32(uint32_t offset, uint32_t &out) {
   uint8_t b[4];
   if (!reader_.read(offset, b, sizeof(b))) return false;
@@ -45,8 +45,8 @@ bool Store::canonical(const char *s, size_t len) {
 bool Store::validate() {
   valid_ = false; size_ = count_ = blocks_ = data_ = 0;
   uint8_t magic[4]; uint32_t last_offset, first;
-  if (reader_.capacity() < 20 || !reader_.read(0, magic, 4) || memcmp(magic, "EHP2", 4) ||
-      !read32(4, count_) || !read32(8, blocks_) || count_ == 0 || count_ > MAX_COUNT ||
+  if (reader_.capacity() < 16 || !reader_.read(0, magic, 4) || memcmp(magic, "DHP2", 4) ||
+      !read32(4, count_) || !read32(8, blocks_) || count_ > MAX_COUNT ||
       blocks_ != (count_ + 63) / 64) return false;
   data_ = 12 + 4 * (blocks_ + 1);
   if (data_ > reader_.capacity() || data_ > MAX_BLOB || !read32(12, first) || first ||
@@ -170,4 +170,4 @@ bool matches_response(const uint8_t *r, size_t n, const uint8_t *request, const 
       (r[2] & 0xf8) == 0x80 && r[4] == 0 && r[5] == 1 &&
       !memcmp(r + 12, request + 12, q.question_end - 12);
 }
-}}  // namespace esphome::esp_hole
+}}  // namespace esphome::dnshole

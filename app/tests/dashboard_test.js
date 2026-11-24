@@ -40,15 +40,21 @@ vm.runInNewContext(script, context);
   assert.equal(requests[1].url, '/ingress/token/refresh-devices');
   assert.equal(requests[1].options.method, 'POST');
   assert.equal(requests[2].url, '/ingress/token/status');
-  assert.equal(elements.get('advertised-address').textContent, 'Automatically detected: http://192.168.1.9:9123');
+  assert.doesNotMatch(elements.get('status-description').textContent, /Distribution address:/);
   assert.equal(elements.get('device-refresh-status').textContent, 'Requested a report from 1 device(s); 1 do not support this request.');
   assert.equal(button.disabled, false);
   await elements.get('update-devices').listeners.click();
   assert.equal(requests[3].url, '/ingress/token/update-devices');
   assert.equal(elements.get('device-refresh-status').textContent, 'Requested a list check from 1 device(s); 1 do not support this request.');
+  data.manifest = {count: 0, size: 16, version: 'empty', sha256: 'a'.repeat(64), url: 'http://example/list'};
+  await button.listeners.click();
+  assert.equal(elements.get('status-title').textContent, 'List is empty');
+  assert.equal(elements.get('count').textContent, '0');
+  assert.equal(elements.get('size').textContent, '16 bytes');
+  assert.equal(elements.get('artifact-size').textContent, '16 bytes');
   data.manifest = {count: 1, size: 100, version: 'abc', sha256: 'a'.repeat(64), url: 'http://example/list'};
   data.nodes = [
-    {node: 'up-to-date', partitions: [{name: 'esphole_a', size: 1024, offset: 4096}], list_version: 'a'.repeat(24), list_status: 'current', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
+    {node: 'up-to-date', partitions: [{name: 'dnshole_a', size: 1024, offset: 4096}], list_version: 'a'.repeat(24), list_status: 'current', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
     {node: 'old', partitions: [], list_version: 'b'.repeat(24), list_status: 'obsolete', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
     {node: 'unknown', partitions: [], list_version: null, list_status: 'unknown', last_seen: '2026-01-01T00:00:00Z'},
   ];

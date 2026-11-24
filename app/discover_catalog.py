@@ -36,7 +36,7 @@ def discover(files, known):
 
 
 def main():
-    headers = {"User-Agent": "ESP-Hole-catalog-discovery", "Accept": "application/vnd.github+json"}
+    headers = {"User-Agent": "DNSHole-catalog-discovery", "Accept": "application/vnd.github+json"}
     if os.environ.get("GH_TOKEN"):
         headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
     request = Request(INDEX, headers=headers)

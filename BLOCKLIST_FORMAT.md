@@ -1,6 +1,6 @@
 # Blocklist format 2
 
-This is a provisional generator-to-node contract. Format 2 stores domain names. The app publishes and restores format 2 only. An experimental, manually provisioned ESPHome reader is described in [the component documentation](components/esp_hole/README.md).
+This is a provisional generator-to-node contract. Format 2 stores domain names. The app publishes and restores format 2 only. An experimental, manually provisioned ESPHome reader is described in [the component documentation](components/dnshole/README.md).
 
 ## Names and matching
 
@@ -14,17 +14,17 @@ All integers are unsigned little-endian. No padding is present. Offsets and leng
 
 | Bytes | Meaning |
 | --- | --- |
-| 4 | ASCII magic `EHP2` |
+| 4 | ASCII magic `DHP2` |
 | 4 | Number of domains, `N` |
 | 4 | Number of blocks, `B = ceil(N / 64)` |
 | 4 × (`B` + 1) | Block offsets relative to the beginning of block data; first is zero and last is the length of the block data |
 | remaining | Block data |
 
-Each block holds 64 entries except the last, which holds the remainder. An entry consists of one byte of prefix length, one byte of suffix length, and the suffix bytes. Reconstruct the transformed name as the prefix of the previous name in the same block followed by the suffix. The first entry in each block has a zero prefix. A suffix is nonempty; reconstructed names must be valid canonical domains, in strictly increasing order across all blocks. Entries exactly fill their block. This allows independent block decoding and comparison with one reconstructed name buffer; block offsets also allow seeking directly to a block. A node can search block first names and then scan the chosen block; it must compare full names.
+An empty list has zero domains, zero blocks, and one zero offset: its complete artifact is 16 bytes. Devices must support empty artifacts to accept this list and forward queries without list-based blocking. Each block holds 64 entries except the last, which holds the remainder. An entry consists of one byte of prefix length, one byte of suffix length, and the suffix bytes. Reconstruct the transformed name as the prefix of the previous name in the same block followed by the suffix. The first entry in each block has a zero prefix. A suffix is nonempty; reconstructed names must be valid canonical domains, in strictly increasing order across all blocks. Entries exactly fill their block. This allows independent block decoding and comparison with one reconstructed name buffer; block offsets also allow seeking directly to a block. A node can search block first names and then scan the chosen block; it must compare full names.
 
 The manifest fields are `format` (integer 2), `version` (the first 24 lowercase hex characters of the SHA-256, for display), `url`, `size` (bytes), `count` (domains), and `sha256` (the full 64-character lowercase digest). The digest is the content identity. Count and byte size are independent; there is no `count × 8` relationship. Manifest count must equal the header count.
 
-The provisional limits are 14 MiB (14,680,064 bytes) for the whole blob, including header and offsets, and 1,835,008 domains. The app currently requires at least 10,000 domains as a separate safety policy. A future node must also enforce its actual slot capacity and resource limits. These limits require hardware validation before release.
+The provisional limits are 14 MiB (14,680,064 bytes) for the whole blob, including header and offsets, and 1,835,008 domains. The app requires at least 10,000 domains when any source is selected, but permits an explicitly empty source selection. A future node must also enforce its actual slot capacity and resource limits. These limits require hardware validation before release.
 
 ## Validation and update
 
@@ -34,18 +34,18 @@ The experimental node updater uses a length limit and timeouts, computes SHA-256
 
 ## Optional partition reports
 
-An opt-in node sends `POST /node-report` to the generator's LAN port with a JSON body containing a configured `node` name, `dns_port`, and `partitions`, a list of entries with `name`, numeric `type` and `subtype`, `offset`, and `size` in bytes. The generator accepts at most 32 partition entries per report, 8192 bytes per body, and 64 node identities. Reports remain in memory and become stale after 15 minutes. The node sends reports every five minutes, retrying after 30 seconds on failure. They are unauthenticated and may be spoofed; use an isolated trusted network.
+An opt-in node sends `POST /node-report` to the generator's LAN port with a JSON body containing its ESPHome device name as `node`, `dns_port`, and `partitions`, a list of entries with `name`, numeric `type` and `subtype`, `offset`, and `size` in bytes. The generator accepts at most 32 partition entries per report, 8192 bytes per body, and 64 node identities. Reports remain in memory and become stale after 15 minutes. The node sends reports every five minutes, retrying after 30 seconds on failure. They are unauthenticated and may be spoofed; use an isolated trusted network.
 
-A report can also include `update_state` (`idle`, `updating`, or `error`) and `list_sha256`: the full lowercase 64-character SHA-256 of the validated list currently used for filtering, or null when unavailable. The dashboard compares the complete digest with the published artifact and displays the first 24 characters as the version. A stale report or missing digest or publication has unknown status. Reports are unauthenticated and can be spoofed. Nodes may include `refresh_port` (1024-65535), a 32-character lowercase hexadecimal `refresh_token`, and boolean `can_update`. The generator may send `ESPHOLE_REPORT_V1 ` or, when `can_update` is true, `ESPHOLE_UPDATE_V1 ` followed by that token as a UDP datagram to the report's source IPv4 address and advertised port. These requests are best-effort, not acknowledgements. The per-boot token is transmitted over unauthenticated HTTP and does not authenticate LAN peers; restrict both report and request traffic to a trusted network.
+A report can also include `update_state` (`idle`, `updating`, or `error`) and `list_sha256`: the full lowercase 64-character SHA-256 of the validated list currently used for filtering, or null when unavailable. The dashboard compares the complete digest with the published artifact and displays the first 24 characters as the version. A stale report or missing digest or publication has unknown status. Reports are unauthenticated and can be spoofed. Nodes may include `refresh_port` (1024-65535), a 32-character lowercase hexadecimal `refresh_token`, and boolean `can_update`. The generator may send `DNSHOLE_REPORT_V1 ` or, when `can_update` is true, `DNSHOLE_UPDATE_V1 ` followed by that token as a UDP datagram to the report's source IPv4 address and advertised port. These requests are best-effort, not acknowledgements. The per-boot token is transmitted over unauthenticated HTTP and does not authenticate LAN peers; restrict both report and request traffic to a trusted network.
 
-The dashboard compares the current artifact size with the smallest reported data partition whose name starts with `esphole`, when there are one or two such partitions, capped at the format's 14 MiB blob limit. Missing or stale reports, absent manifests and reports with zero or more than two matching partitions have an unknown fit. This reports only a size comparison, not the availability of an inactive slot, successful update, authentication, validity of the list or the node's current status. The component updater independently enforces the actual target-slot size, download limit and format constraints; the dashboard report never authorizes an update.
+The dashboard compares the current artifact size with the smallest reported data partition whose name starts with `dnshole`, when there are one or two such partitions, capped at the format's 14 MiB blob limit. Missing or stale reports, absent manifests and reports with zero or more than two matching partitions have an unknown fit. This reports only a size comparison, not the availability of an inactive slot, successful update, authentication, validity of the list or the node's current status. The component updater independently enforces the actual target-slot size, download limit and format constraints; the dashboard report never authorizes an update.
 
 ## Example
 
 For `example.com` and `ads.example.com`, the complete blob in hexadecimal is:
 
 ```text
-4548503202000000010000000000000013000000000b636f6d2e6578616d706c650b042e616473
+4448503202000000010000000000000013000000000b636f6d2e6578616d706c650b042e616473
 ```
 
 The first entry is `com.example`; the second reuses 11 bytes and adds `.ads`.

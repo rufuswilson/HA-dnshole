@@ -15,7 +15,7 @@
 #include <arpa/inet.h>
 #endif
 
-namespace esphome { namespace esp_hole {
+namespace esphome { namespace dnshole {
 namespace {
 constexpr int64_t DEADLINE_MS = 3000;
 int64_t now_ms() {
@@ -77,7 +77,7 @@ bool upstream_query(uint32_t address, uint16_t port, const DnsQuery &parsed,
     }
   }
 #ifdef ESP_PLATFORM
-  if (!ok) ESP_LOGW("esp_hole_tcp", "Upstream connection failed or timed out (errno %d)", errno);
+  if (!ok) ESP_LOGW("dnshole_tcp", "Upstream connection failed or timed out (errno %d)", errno);
 #endif
   if (ok) {
     bool sent = send_frame(fd, query, query_len, deadline);
@@ -85,7 +85,7 @@ bool upstream_query(uint32_t address, uint16_t port, const DnsQuery &parsed,
     ok = received && matches_response(response, response_len, query, parsed, MAX_TCP_DNS_RESPONSE) &&
          !(response[2] & 0x02);
 #ifdef ESP_PLATFORM
-    if (!ok) ESP_LOGW("esp_hole_tcp", "Upstream TCP response failed (sent=%d received=%d errno=%d)", sent, received, errno);
+    if (!ok) ESP_LOGW("dnshole_tcp", "Upstream TCP response failed (sent=%d received=%d errno=%d)", sent, received, errno);
 #endif
   }
   close(fd);
@@ -117,4 +117,4 @@ void serve_tcp_client(int client, const uint32_t *upstreams, size_t count, uint1
     if (now < 0 || !send_frame(client, answer, answer_len, now + DEADLINE_MS)) return;
   }
 }
-}}  // namespace esphome::esp_hole
+}}  // namespace esphome::dnshole

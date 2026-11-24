@@ -8,7 +8,7 @@ sys.path.insert(0, str(ROOT / "app"))
 import blocklist_format
 from service import normalize
 
-spec = importlib.util.spec_from_file_location("fixture", ROOT / "components/esp_hole/fixture.py")
+spec = importlib.util.spec_from_file_location("fixture", ROOT / "components/dnshole/fixture.py")
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 

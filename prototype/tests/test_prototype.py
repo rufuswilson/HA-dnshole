@@ -63,7 +63,7 @@ class PrototypeTests(unittest.TestCase):
         with self.assertRaises(InvalidStore):
             Store(io.BytesIO(bad))
         # Duplicate adjacent records violate strict ordering.
-        duplicate = b'EHP2' + struct.pack('<II', 2, 1) + struct.pack('<II', 0, 12) + b'\x00\x07com.foo\x06\x01o'
+        duplicate = b'DHP2' + struct.pack('<II', 2, 1) + struct.pack('<II', 0, 12) + b'\x00\x07com.foo\x06\x01o'
         with self.assertRaises(InvalidStore):
             Store(io.BytesIO(duplicate))
 

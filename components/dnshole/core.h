@@ -2,7 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace esphome { namespace esp_hole {
+namespace esphome { namespace dnshole {
 constexpr uint32_t MAX_BLOB = 14u * 1024 * 1024;
 constexpr uint32_t MAX_COUNT = 1835008;
 constexpr size_t MAX_NAME = 253;
@@ -48,4 +48,4 @@ struct DnsQuery {
 bool parse_query(const uint8_t *packet, size_t length, char *domain, size_t capacity, DnsQuery &query);
 size_t local_response(uint8_t *packet, const DnsQuery &query, uint8_t rcode, bool bad_version = false);
 bool matches_response(const uint8_t *response, size_t length, const uint8_t *request, const DnsQuery &query, size_t max_length = 0);
-}}  // namespace esphome::esp_hole
+}}  // namespace esphome::dnshole

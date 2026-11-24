@@ -1,4 +1,4 @@
-#include "esp_hole.h"
+#include "dnshole.h"
 #include "esphome/core/log.h"
 #include "esp_http_client.h"
 #include "esp_timer.h"
@@ -8,9 +8,9 @@
 #include <cmath>
 #include <cstring>
 
-namespace esphome { namespace esp_hole {
+namespace esphome { namespace dnshole {
 namespace {
-static const char *const TAG = "esp_hole.update";
+static const char *const TAG = "dnshole.update";
 constexpr uint32_t META_MAGIC = 0x324c4845;
 constexpr int64_t DEADLINE_US = 300LL * 1000000;
 struct Record { uint32_t size; uint32_t count; uint8_t digest[32]; };
@@ -32,7 +32,7 @@ bool hash_partition(const esp_partition_t *p, uint32_t size, uint8_t *digest) {
 enum class MetadataState { MISSING, VALID, ERROR };
 MetadataState read_metadata(Metadata &meta) {
   nvs_handle_t nvs;
-  esp_err_t err = nvs_open("esphole_lists", NVS_READONLY, &nvs);
+  esp_err_t err = nvs_open("dnshole_lists", NVS_READONLY, &nvs);
   if (err == ESP_ERR_NVS_NOT_FOUND) return MetadataState::MISSING;
   if (err != ESP_OK) return MetadataState::ERROR;
   size_t len = sizeof(meta);
@@ -44,7 +44,7 @@ MetadataState read_metadata(Metadata &meta) {
 }
 bool save_metadata(const Metadata &meta) {
   nvs_handle_t nvs;
-  if (nvs_open("esphole_lists", NVS_READWRITE, &nvs) != ESP_OK) return false;
+  if (nvs_open("dnshole_lists", NVS_READWRITE, &nvs) != ESP_OK) return false;
   bool ok = nvs_set_blob(nvs, "slots", &meta, sizeof(meta)) == ESP_OK && nvs_commit(nvs) == ESP_OK;
   nvs_close(nvs); return ok;
 }
@@ -78,11 +78,11 @@ esp_http_client_handle_t open_http(const char *url, int64_t &length) {
 void close_http(esp_http_client_handle_t c) { esp_http_client_close(c); esp_http_client_cleanup(c); }
 }
 
-bool EspHole::hash_slot(int slot, uint8_t *digest) {
+bool DnsHole::hash_slot(int slot, uint8_t *digest) {
   return slot >= 0 && slot < 2 && hash_partition(slots_[slot], stores_[slot].size(), digest);
 }
 
-bool EspHole::load_active() {
+bool DnsHole::load_active() {
   Metadata meta{};
   MetadataState state = read_metadata(meta);
   if (state == MetadataState::ERROR) return false;
@@ -109,8 +109,8 @@ bool EspHole::load_active() {
   return false;
 }
 
-void EspHole::update_task_entry(void *arg) { static_cast<EspHole *>(arg)->update_loop(); vTaskDelete(nullptr); }
-void EspHole::update_loop() {
+void DnsHole::update_task_entry(void *arg) { static_cast<DnsHole *>(arg)->update_loop(); vTaskDelete(nullptr); }
+void DnsHole::update_loop() {
   for (;;) {
     update_state_.store(1); report_requested_.store(true);
     bool ok = update_once();
@@ -123,7 +123,7 @@ void EspHole::update_loop() {
     }
   }
 }
-bool EspHole::update_once() {
+bool DnsHole::update_once() {
   if (!slots_[0] || slots_[0]->encrypted || (slots_[1] && slots_[1]->encrypted)) return false;
   const bool single_slot = slots_[1] == nullptr;
   int64_t deadline = esp_timer_get_time() + DEADLINE_US, length;
@@ -144,8 +144,8 @@ bool EspHole::update_once() {
   uint32_t format, size, count; uint8_t expected[32]; char url[256]{};
   cJSON *url_item = cJSON_GetObjectItemCaseSensitive(json, "url");
   cJSON *hash_item = cJSON_GetObjectItemCaseSensitive(json, "sha256");
-  ok = number(json, "format", format) && format == 2 && number(json, "size", size) && size >= 20 && size <= MAX_BLOB &&
-       number(json, "count", count) && count > 0 && count <= MAX_COUNT && cJSON_IsString(url_item) &&
+  ok = number(json, "format", format) && format == 2 && number(json, "size", size) && size >= 16 && size <= MAX_BLOB &&
+       number(json, "count", count) && count <= MAX_COUNT && cJSON_IsString(url_item) &&
        url_item->valuestring && strlen(url_item->valuestring) < sizeof(url) && cJSON_IsString(hash_item) &&
        parse_digest(hash_item->valuestring, expected);
   if (ok) strcpy(url, url_item->valuestring);
@@ -210,4 +210,4 @@ bool EspHole::update_once() {
   ESP_LOGI(TAG, "Activated validated list with %u domains", static_cast<unsigned>(count));
   return true;
 }
-}}  // namespace esphome::esp_hole
+}}  // namespace esphome::dnshole

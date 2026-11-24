@@ -12,14 +12,14 @@
 #include "lwip/sockets.h"
 #include <atomic>
 
-namespace esphome { namespace esp_hole {
-class EspHole;
+namespace esphome { namespace dnshole {
+class DnsHole;
 class FilteringSwitch : public switch_::Switch {
  public:
-  void set_parent(EspHole *parent) { parent_ = parent; }
+  void set_parent(DnsHole *parent) { parent_ = parent; }
  protected:
   void write_state(bool state) override;
-  EspHole *parent_{nullptr};
+  DnsHole *parent_{nullptr};
 };
 class PartitionReader : public Reader {
  public:
@@ -35,12 +35,12 @@ class PartitionReader : public Reader {
   const esp_partition_t *partition_{nullptr};
   uint16_t reads_{0};
 };
-class EspHole : public Component {
+class DnsHole : public Component {
  public:
   void add_upstream(uint32_t ip) { if (upstream_count_ < 4) upstream_[upstream_count_++] = ip; }
   void set_port(uint16_t port) { port_ = port; }
   void set_seed(const uint8_t *data, size_t size) { seed_ = data; seed_size_ = size; }
-  void set_reporting(uint32_t host, uint16_t port, const char *name);
+  void set_reporting(uint32_t host, uint16_t port);
   void set_report_listen_port(uint16_t port) { report_listen_port_ = port; }
   void set_update_url(const char *url) { update_url_ = url; }
   void set_dns_status(binary_sensor::BinarySensor *s) { dns_status_ = s; }
@@ -108,4 +108,4 @@ class EspHole : public Component {
   uint8_t tcp_response_[MAX_TCP_DNS_RESPONSE]{};
   char tcp_domain_[254]{};
 };
-}}  // namespace esphome::esp_hole
+}}  // namespace esphome::dnshole

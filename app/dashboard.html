@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>ESP-Hole blocklist</title>
+  <title>DNSHole blocklist</title>
   <style>
     :root { color-scheme: light dark; --bg:#f3f6f8; --surface:#fff; --text:#172a35; --muted:#647784; --line:#e3ebee; --accent:#16846e; --accent-soft:#e5f5f0; --good:#147a61; --warn:#a26412; --bad:#b34343; --unknown:#176cae; --shadow:0 10px 30px rgba(30,62,70,.05); }
     @media (prefers-color-scheme:dark) { :root:not([data-theme]) { --bg:#111b20; --surface:#19272d; --text:#eaf2f1; --muted:#a1b2b6; --line:#304148; --accent:#5dd1af; --accent-soft:#193e35; --good:#72d9b2; --warn:#f2c37b; --bad:#f09c99; --unknown:#89c4f2; --shadow:0 10px 30px rgba(0,0,0,.13); } }
@@ -109,7 +109,7 @@
 <body>
 <main>
   <header class="topbar">
-    <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2.5 20 6v5.2c0 5-3.1 8.3-8 10.3-4.9-2-8-5.3-8-10.3V6l8-3.5Z"/><path d="m8.5 12 2.3 2.3 4.8-5"/></svg></span><span>ESP-Hole</span></div>
+    <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2.5 20 6v5.2c0 5-3.1 8.3-8 10.3-4.9-2-8-5.3-8-10.3V6l8-3.5Z"/><path d="m8.5 12 2.3 2.3 4.8-5"/></svg></span><span>DNSHole</span></div>
     <button class="theme" id="theme" type="button" aria-label="Change color theme">Theme: Auto</button>
   </header>
   <section class="heading">
@@ -124,10 +124,6 @@
     <div class="metric"><p class="metric-label">Domains in list</p><div class="metric-value" id="count">&#8212;</div></div>
     <div class="metric"><p class="metric-label">Binary size</p><div class="metric-value" id="size">&#8212;</div></div>
     <div class="metric"><p class="metric-label">Last successful refresh</p><div class="metric-value time" id="updated">&#8212;</div></div>
-  </section>
-  <section class="card" style="padding:18px 20px; margin-bottom:28px" aria-label="Distribution address">
-    <h2>Distribution address</h2><p id="advertised-address" class="caption" role="status">Checking address&#8230;</p>
-    <p class="caption">Your devices must be able to reach this address. The Home Assistant network setting controls the mapped port.</p>
   </section>
   <section>
     <div class="section-heading"><h2>Devices</h2><div class="device-actions"><button class="theme device-refresh" id="refresh-devices" type="button">Refresh device list</button><button class="theme device-refresh" id="update-devices" type="button">Update all</button></div></div>
@@ -146,21 +142,21 @@
   </section>
   <details class="card" id="settings-panel"><summary>Lists &amp; allowlist</summary>
     <form class="settings-form" id="settings-form">
-      <p class="caption">Select sources for the next build. Required sources must succeed; optional sources may be omitted.</p>
+      <p class="caption">Select sources for the next build. Clear all sources to publish an empty list. Required sources must succeed; optional sources may be omitted.</p>
       <h3>HaGeZi presets</h3><div class="settings-grid" id="settings-groups"></div><div class="checks" id="settings-checks"></div>
+      <p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> &#183; <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p>
       <h3>Custom sources</h3><div id="custom-sources"></div><button class="theme" type="button" id="add-source">Add source</button>
       <label>Allowlist, one domain per line<textarea id="allowlist" placeholder="example.com"></textarea></label>
       <p class="caption">Allowlist entries remove exact domains. A blocked parent can still block an allowed subdomain.</p>
       <button class="refresh" type="submit" id="save-settings">Save and refresh</button><p class="caption" id="settings-message" role="status" aria-live="polite"></p>
     </form>
+    <section aria-labelledby="source-results-title">
+      <div class="section-heading"><h2 id="source-results-title">Source results</h2></div>
+      <div><ul class="source-list" id="sources"></ul><p class="empty" id="sources-empty">No source results yet.</p></div>
+      <p class="footer">Sources can overlap, so contribution counts depend on their order.</p>
+    </section>
   </details>
-  <section>
-    <div class="section-heading"><h2>Sources</h2></div>
-    <div class="card"><ul class="source-list" id="sources"></ul><p class="empty" id="sources-empty">No source results yet.</p></div>
-    <p class="footer">Sources can overlap, so contribution counts depend on their order.</p>
-    <p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> &#183; <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p>
-  </section>
-  <details class="card"><summary>Publication details</summary><dl><dt>Version</dt><dd id="version">&#8212;</dd><dt>SHA-256</dt><dd id="digest">&#8212;</dd><dt>Binary URL</dt><dd id="url">&#8212;</dd></dl></details>
+  <details class="card"><summary>Publication details</summary><dl><dt>Version</dt><dd id="version">&#8212;</dd><dt>SHA-256</dt><dd id="digest">&#8212;</dd><dt>Artifact size</dt><dd id="artifact-size">&#8212;</dd><dt>Binary URL</dt><dd id="url">&#8212;</dd></dl></details>
 </main>
 <script>
 (() => {
@@ -173,8 +169,8 @@
   let pollInFlight = null;
   const theme = $('theme');
   let choice = 'auto';
-  try { const saved = localStorage.getItem('esphole-theme'); if (['auto','light','dark'].includes(saved)) choice = saved; } catch (_) {}
-  function applyTheme() { if (choice === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = choice; theme.textContent = 'Theme: ' + choice[0].toUpperCase() + choice.slice(1); try { localStorage.setItem('esphole-theme', choice); } catch (_) {} }
+  try { const saved = localStorage.getItem('dnshole-theme'); if (['auto','light','dark'].includes(saved)) choice = saved; } catch (_) {}
+  function applyTheme() { if (choice === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = choice; theme.textContent = 'Theme: ' + choice[0].toUpperCase() + choice.slice(1); try { localStorage.setItem('dnshole-theme', choice); } catch (_) {} }
   theme.addEventListener('click', () => { choice = {auto:'light',light:'dark',dark:'auto'}[choice]; applyTheme(); });
   applyTheme();
   function updateButton() { $('refresh').disabled = running || sending; $('refresh-label').textContent = running || sending ? 'Refreshing\u2026' : 'Refresh now'; }
@@ -206,19 +202,23 @@
   function render(data) {
     const m = data.manifest;
     const address = data.advertised_address;
-    if (address) {
-      const label = address.mode === 'override' ? 'Manual override' : 'Automatically detected';
-      $('advertised-address').textContent = address.error ? label + ': ' + address.error : label + ': ' + address.url + (m && !m.url.startsWith(address.url + '/blobs/') ? ' (will be used on the next successful refresh)' : '');
-    }
     running = !!data.refreshing;
     let state = 'ready', title = 'List ready', description = 'A validated blocklist is available to your nodes.', icon = '\u2713';
     if (running) { state = 'loading'; title = 'Refreshing blocklist'; description = m ? 'The current list remains available while the new one is built.' : 'Fetching sources and building your first list.'; icon = '\u21bb'; }
     else if (data.error) { state = m ? 'warning' : 'error'; title = m ? 'Attention needed' : 'No list available'; description = data.error + (m ? ' The last published list remains available.' : ''); icon = '!'; }
     else if (!m) { state = 'warning'; title = 'No list published'; description = 'Select a source in Lists & allowlist and refresh to get started.'; icon = 'i'; }
+    else if (m.count === 0) { title = 'List is empty'; description = 'No domains are blocked by the published list.'; icon = 'i'; }
     if (m && data.settings_published === false) description += ' Saved list settings have not yet been published.';
+    if (address && address.error && (!data.error || !data.error.includes(address.error))) {
+      description += ' Distribution address: ' + address.error + '.';
+      if (!running) { state = m ? 'warning' : 'error'; title = m ? 'Attention needed' : 'No list available'; icon = '!'; }
+    } else if (address && !address.error && address.url && m && !m.url.startsWith(address.url + '/blobs/')) {
+      description += ' The distribution address will change on the next successful refresh.';
+    }
     $('status-card').dataset.state = state; $('status-title').textContent = title; $('status-description').textContent = description; $('status-icon').textContent = icon;
     $('count').textContent = m ? Number(m.count).toLocaleString() : '\u2014';
-    $('size').textContent = m ? (m.size / 1048576).toFixed(2) + ' MiB' : '\u2014';
+    $('size').textContent = m ? (m.count === 0 ? Number(m.size).toLocaleString() + ' bytes' : (m.size / 1048576).toFixed(2) + ' MiB') : '\u2014';
+    $('artifact-size').textContent = m ? Number(m.size).toLocaleString() + ' bytes' : '\u2014';
     const date = data.last_success ? new Date(data.last_success) : null;
     $('updated').textContent = date && !Number.isNaN(date.getTime()) ? date.toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'}) : 'Not recorded';
     $('version').textContent = m ? m.version : '\u2014'; $('digest').textContent = m ? m.sha256 : '\u2014'; $('url').textContent = m ? m.url : '\u2014';

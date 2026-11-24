@@ -1,6 +1,7 @@
-#include "esp_hole.h"
+#include "dnshole.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/application.h"
 #include "lwip/inet.h"
 #include "esp_random.h"
 #include <fcntl.h>
@@ -9,8 +10,8 @@
 #include <string.h>
 #include <unistd.h>
 
-namespace esphome { namespace esp_hole {
-static const char *const TAG = "esp_hole";
+namespace esphome { namespace dnshole {
+static const char *const TAG = "dnshole";
 static constexpr uint32_t TASK_STACK_BYTES = 8192;
 static constexpr uint32_t TIMEOUT_MS = 2000;
 static constexpr size_t SEED_PARTITION_SIZE = 65536;
@@ -22,7 +23,7 @@ void FilteringSwitch::write_state(bool state) {
   publish_state(state);
 }
 
-void EspHole::loop() {
+void DnsHole::loop() {
   uint32_t now = millis();
   if (published_ && now - last_publish_ < 1000) return;
   last_publish_ = now;
@@ -34,26 +35,34 @@ void EspHole::loop() {
   if (blocked_sensor_) blocked_sensor_->publish_state(blocked_.load());
 }
 
-void EspHole::set_reporting(uint32_t host, uint16_t port, const char *name) {
+void DnsHole::set_reporting(uint32_t host, uint16_t port) {
   report_host_ = host; report_port_ = port;
-  snprintf(report_name_, sizeof(report_name_), "%s", name);
 }
 
-void EspHole::setup() {
+void DnsHole::setup() {
   list_mutex_ = xSemaphoreCreateMutex();
   if (!list_mutex_) { ESP_LOGE(TAG, "Cannot create list mutex"); mark_failed(); return; }
-  if (xTaskCreate(task_entry, "esp_hole", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS) {
+  if (xTaskCreate(task_entry, "dnshole", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS) {
     ESP_LOGE(TAG, "Could not create DNS task");
     mark_failed();
   }
-  if (report_host_ && xTaskCreate(report_task_entry, "esphole_report", REPORT_STACK_BYTES, this, 1, nullptr) != pdPASS)
-    ESP_LOGE(TAG, "Could not create partition reporting task");
+  if (report_host_) {
+    const auto name = App.get_name();
+    if (name.empty() || name.size() >= sizeof(report_name_)) {
+      ESP_LOGE(TAG, "ESPHome name is too long for reporting");
+    } else {
+      memcpy(report_name_, name.c_str(), name.size());
+      report_name_[name.size()] = '\0';
+      if (xTaskCreate(report_task_entry, "dnshole_report", REPORT_STACK_BYTES, this, 1, nullptr) != pdPASS)
+        ESP_LOGE(TAG, "Could not create partition reporting task");
+    }
+  }
 }
-void EspHole::dump_config() {
-  ESP_LOGCONFIG(TAG, "ESP-Hole prototype: UDP and TCP port %u, bounded DNS packets", port_);
+void DnsHole::dump_config() {
+  ESP_LOGCONFIG(TAG, "DNSHole prototype: UDP and TCP port %u, bounded DNS packets", port_);
 }
-void EspHole::task_entry(void *arg) { static_cast<EspHole *>(arg)->run(); vTaskDelete(nullptr); }
-void EspHole::report_task_entry(void *arg) { static_cast<EspHole *>(arg)->report_loop(); vTaskDelete(nullptr); }
+void DnsHole::task_entry(void *arg) { static_cast<DnsHole *>(arg)->run(); vTaskDelete(nullptr); }
+void DnsHole::report_task_entry(void *arg) { static_cast<DnsHole *>(arg)->report_loop(); vTaskDelete(nullptr); }
 
 static bool wait_socket(int fd, bool writing, TickType_t started) {
   TickType_t elapsed = xTaskGetTickCount() - started;
@@ -73,7 +82,7 @@ static bool send_all(int fd, const char *data, size_t size, TickType_t started) 
   }
   return true;
 }
-void EspHole::report_loop() {
+void DnsHole::report_loop() {
   for (size_t i = 0; i < 4; ++i)
     snprintf(report_token_ + i * 8, 9, "%08lx", static_cast<unsigned long>(esp_random()));
   int fd = -1;
@@ -105,8 +114,8 @@ void EspHole::report_loop() {
       char message[64];
       int n = recv(fd, message, sizeof(message), 0);
       elapsed = xTaskGetTickCount() - started;
-      const char report_prefix[] = "ESPHOLE_REPORT_V1 ";
-      const char update_prefix[] = "ESPHOLE_UPDATE_V1 ";
+      const char report_prefix[] = "DNSHOLE_REPORT_V1 ";
+      const char update_prefix[] = "DNSHOLE_UPDATE_V1 ";
       if (n == static_cast<int>(sizeof(report_prefix) - 1 + 32) &&
           !memcmp(message, report_prefix, sizeof(report_prefix) - 1) &&
           !memcmp(message + sizeof(report_prefix) - 1, report_token_, 32)) {
@@ -120,7 +129,7 @@ void EspHole::report_loop() {
     if (fd < 0) vTaskDelay(pdMS_TO_TICKS(30000));
   }
 }
-bool EspHole::send_report() {
+bool DnsHole::send_report() {
   char body[4096];
   char digest_json[67] = "null";
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
@@ -191,9 +200,9 @@ bool EspHole::send_report() {
   return ok;
 }
 
-void EspHole::tcp_task_entry(void *arg) { static_cast<EspHole *>(arg)->tcp_loop(); vTaskDelete(nullptr); }
-TcpAction EspHole::tcp_query(void *context, uint8_t *packet, size_t &length, DnsQuery &parsed) {
-  auto *self = static_cast<EspHole *>(context);
+void DnsHole::tcp_task_entry(void *arg) { static_cast<DnsHole *>(arg)->tcp_loop(); vTaskDelete(nullptr); }
+TcpAction DnsHole::tcp_query(void *context, uint8_t *packet, size_t &length, DnsQuery &parsed) {
+  auto *self = static_cast<DnsHole *>(context);
   if (!parse_query(packet, length, self->tcp_domain_, sizeof(self->tcp_domain_), parsed)) return TcpAction::DROP;
   if (parsed.version) {
     length = local_response(packet, parsed, 0, true);
@@ -217,7 +226,7 @@ TcpAction EspHole::tcp_query(void *context, uint8_t *packet, size_t &length, Dns
   }
   return TcpAction::FORWARD;
 }
-void EspHole::tcp_loop() {
+void DnsHole::tcp_loop() {
   for (;;) {
     int listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in local{}; local.sin_family = AF_INET; local.sin_port = htons(port_);
@@ -247,10 +256,10 @@ static int udp_socket() {
   if (fd >= 0 && fcntl(fd, F_SETFL, O_NONBLOCK) < 0) { close(fd); return -1; }
   return fd;
 }
-bool EspHole::seed_empty_partition(const esp_partition_t *partition) {
+bool DnsHole::seed_empty_partition(const esp_partition_t *partition) {
   if (!seed_ || seed_size_ < 20 || seed_size_ > SEED_MAX_SIZE || !partition ||
       partition->size != SEED_PARTITION_SIZE || partition->encrypted) {
-    ESP_LOGW(TAG, "Test seed requires an unencrypted 64 KiB esphole* partition");
+    ESP_LOGW(TAG, "Test seed requires an unencrypted 64 KiB dnshole* partition");
     return false;
   }
   uint8_t buffer[256];
@@ -282,12 +291,12 @@ bool EspHole::seed_empty_partition(const esp_partition_t *partition) {
   ESP_LOGI(TAG, "Wrote test seed; checking flash contents");
   return true;
 }
-void EspHole::run() {
+void DnsHole::run() {
   unsigned matching = 0;
   esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, nullptr);
   while (it) {
     const esp_partition_t *part = esp_partition_get(it);
-    if (part && strncmp(part->label, "esphole", 7) == 0) {
+    if (part && strncmp(part->label, "dnshole", 7) == 0) {
       ++matching;
       // Sort by label so partition-table order does not change slot selection.
       if (!slots_[0] || strcmp(part->label, slots_[0]->label) < 0) {
@@ -297,7 +306,7 @@ void EspHole::run() {
     it = esp_partition_next(it);
   }
   if (matching > 2) {
-    ESP_LOGE(TAG, "Found more than two esphole* data partitions; list storage disabled");
+    ESP_LOGE(TAG, "Found more than two dnshole* data partitions; list storage disabled");
     slots_[0] = slots_[1] = nullptr;
   }
   const esp_partition_t *partition = slots_[0];
@@ -315,11 +324,11 @@ void EspHole::run() {
   if (known) memcpy(active_digest_, digest, sizeof(digest));
   xSemaphoreGive(list_mutex_);
   report_requested_.store(true);
-  if (update_url_ && xTaskCreate(update_task_entry, "esphole_update", 12288, this, 1, nullptr) != pdPASS)
+  if (update_url_ && xTaskCreate(update_task_entry, "dnshole_update", 12288, this, 1, nullptr) != pdPASS)
     ESP_LOGE(TAG, "Could not create update task");
   if (active_ >= 0) ESP_LOGI(TAG, "Validated %u domains (%u bytes)", (unsigned) stores_[active_].count(), (unsigned) stores_[active_].size());
   else ESP_LOGW(TAG, "No valid list; queries will be forwarded without filtering");
-  if (xTaskCreate(tcp_task_entry, "esphole_tcp", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS)
+  if (xTaskCreate(tcp_task_entry, "dnshole_tcp", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS)
     ESP_LOGE(TAG, "Could not create DNS TCP task");
   int listener = -1, upstream = -1;
   sockaddr_in client{}; socklen_t client_len = sizeof(client);
@@ -409,4 +418,4 @@ void EspHole::run() {
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
-}}  // namespace esphome::esp_hole
+}}  // namespace esphome::dnshole

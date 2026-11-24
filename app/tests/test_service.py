@@ -67,6 +67,31 @@ class ContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Supervisor"):
                 service.supervisor_data("/network/info")
 
+    def test_empty_selection_publishes_and_restores_empty_list(self):
+        config = {"advertised_url": "http://example.com:8080", "sources": [{"url": "https://example.com/list", "required": True}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator(config, tmp)
+            with patch.object(service, "fetch", return_value=[f"d{i}.example.com" for i in range(10000)]):
+                self.assertTrue(g.refresh(), g.error)
+            g.save_settings({"hagezi": {}, "sources": [], "allowlist": []})
+            with patch.object(service, "fetch", side_effect=AssertionError("empty selection must not download")):
+                self.assertTrue(g.refresh(), g.error)
+            manifest = g.manifest
+            self.assertEqual((manifest["count"], manifest["size"]), (0, 16))
+            blob = (Path(tmp) / (manifest["sha256"] + ".bin")).read_bytes()
+            self.assertEqual(blob.hex(), "44485032000000000000000000000000")
+            self.assertEqual(list(service.blocklist_format.decode(blob, service.normalize)), [])
+            restored = service.Generator(config, tmp)
+            self.assertEqual(restored.manifest, manifest)
+            self.assertEqual(restored.settings, g.settings)
+            for invalid in (blob[:-1], blob + b"x", blob[:12] + b"\x01\x00\x00\x00"):
+                with self.assertRaises(ValueError):
+                    list(service.blocklist_format.decode(invalid, service.normalize))
+            g.save_settings({"hagezi": {"fake": True}, "sources": [], "allowlist": []})
+            with patch.object(service, "fetch", return_value=[]):
+                self.assertFalse(g.refresh())
+            self.assertEqual(g.manifest, manifest)
+
     def test_client_disconnect_during_response(self):
         handler_class = service.handler(None)
         for stage in ("headers", "body"):
@@ -127,7 +152,7 @@ class ContractTests(unittest.TestCase):
                 with self.assertRaises(HTTPError) as error:
                     urlopen(f"http://127.0.0.1:{public.server_port}/settings")
                 self.assertEqual(error.exception.code, 404)
-                invalid = Request(admin_url, data=json.dumps({"hagezi": {}, "sources": [], "allowlist": []}).encode(), method="POST")
+                invalid = Request(admin_url, data=json.dumps({"hagezi": {"fake": "invalid"}, "sources": [], "allowlist": []}).encode(), method="POST")
                 with self.assertRaises(HTTPError) as error:
                     urlopen(invalid)
                 self.assertEqual(error.exception.code, 400)
@@ -185,7 +210,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             g.manifest = {"size": 100}
             def report(name, size):
-                return {"node": name, "dns_port": 53, "partitions": [{"name": "esphole", "type": 1,
+                return {"node": name, "dns_port": 53, "partitions": [{"name": "dnshole", "type": 1,
                         "subtype": 64, "offset": 65536, "size": size}]}
             g.record_node(report("small", 99))
             g.record_node(report("exact", 100))
@@ -215,9 +240,9 @@ class ContractTests(unittest.TestCase):
             g.manifest = {"size": 100}
             def part(name, size, kind=1):
                 return {"name": name, "type": kind, "subtype": 64, "offset": 65536, "size": size}
-            g.record_node({"node": "one", "dns_port": 53, "partitions": [part("esphole_a", 120), part("esphole_app", 1, 0)]})
-            g.record_node({"node": "two", "dns_port": 53, "partitions": [part("esphole_a", 200), part("esphole_b", 90)]})
-            g.record_node({"node": "many", "dns_port": 53, "partitions": [part("esphole_a", 200), part("esphole_b", 200), part("esphole_c", 200)]})
+            g.record_node({"node": "one", "dns_port": 53, "partitions": [part("dnshole_a", 120), part("dnshole_app", 1, 0)]})
+            g.record_node({"node": "two", "dns_port": 53, "partitions": [part("dnshole_a", 200), part("dnshole_b", 90)]})
+            g.record_node({"node": "many", "dns_port": 53, "partitions": [part("dnshole_a", 200), part("dnshole_b", 200), part("dnshole_c", 200)]})
             statuses = {n["node"]: n for n in g.node_status()}
             self.assertEqual(statuses["one"]["capacity"], 120)
             self.assertTrue(statuses["one"]["fits"])
@@ -225,6 +250,30 @@ class ContractTests(unittest.TestCase):
             self.assertFalse(statuses["two"]["fits"])
             self.assertIsNone(statuses["many"]["capacity"])
             self.assertIsNone(statuses["many"]["fits"])
+
+    def test_both_lan_ports_serve_updates_and_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            g.manifest = {"size": 1, "sha256": "ab" * 32}
+            servers = service.create_lan_servers(g, "127.0.0.1", (0, 0))
+            threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in servers]
+            for thread in threads:
+                thread.start()
+            try:
+                for index, server in enumerate(servers):
+                    base = f"http://127.0.0.1:{server.server_port}"
+                    with urlopen(base + "/manifest.json") as response:
+                        self.assertEqual(json.load(response), g.manifest)
+                    body = json.dumps({"node": f"node-{index}", "dns_port": 53, "partitions": []}).encode()
+                    with urlopen(Request(base + "/node-report", data=body, method="POST")) as response:
+                        self.assertEqual(response.status, 204)
+                self.assertEqual(len(g.node_status()), 2)
+            finally:
+                for server in servers:
+                    server.shutdown()
+                    server.server_close()
+                for thread in threads:
+                    thread.join()
 
     def test_partition_report_endpoint(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -234,7 +283,7 @@ class ContractTests(unittest.TestCase):
             thread.start()
             try:
                 url = f"http://127.0.0.1:{server.server_port}/node-report"
-                body = json.dumps({"node": "esp-a", "dns_port": 53, "partitions": [{"name": "esphole", "type": 1,
+                body = json.dumps({"node": "esp-a", "dns_port": 53, "partitions": [{"name": "dnshole", "type": 1,
                                    "subtype": 64, "offset": 65536, "size": 65536}]}).encode()
                 with urlopen(Request(url, data=body, method="POST")) as response:
                     self.assertEqual(response.status, 204)
@@ -282,15 +331,15 @@ class ContractTests(unittest.TestCase):
             g.record_node(report, "127.0.0.1")
             g.record_node({"node": "old", "dns_port": 53, "partitions": []}, "127.0.0.1")
             self.assertEqual(g.request_node_reports(), {"requested": 1, "failed": 0, "unsupported": 1})
-            self.assertEqual(listener.recv(100), ("ESPHOLE_REPORT_V1 " + token).encode())
+            self.assertEqual(listener.recv(100), ("DNSHOLE_REPORT_V1 " + token).encode())
             self.assertEqual(g.request_node_reports(update=True), {"requested": 1, "failed": 0, "unsupported": 1})
-            self.assertEqual(listener.recv(100), ("ESPHOLE_UPDATE_V1 " + token).encode())
+            self.assertEqual(listener.recv(100), ("DNSHOLE_UPDATE_V1 " + token).encode())
             g.record_node({**report, "node": "other", "refresh_port": 43210, "refresh_token": "cd" * 16}, "127.0.0.1")
             with patch.object(service.socket, "socket") as socket_factory:
                 sock = socket_factory.return_value.__enter__.return_value
                 self.assertEqual(g.request_node_reports(update=True, node_name="new"),
                                  {"requested": 1, "failed": 0, "unsupported": 0})
-                sock.sendto.assert_called_once_with(("ESPHOLE_UPDATE_V1 " + token).encode(),
+                sock.sendto.assert_called_once_with(("DNSHOLE_UPDATE_V1 " + token).encode(),
                                                     ("127.0.0.1", listener.getsockname()[1]))
             node = next(n for n in g.node_status() if n["node"] == "new")
             self.assertTrue(node["can_refresh"])
@@ -322,10 +371,10 @@ class ContractTests(unittest.TestCase):
                 base = f"http://127.0.0.1:{admin.server_port}/ingress/token/"
                 with urlopen(Request(base + "update-devices", data=b"", method="POST")) as response:
                     self.assertEqual(json.load(response)["requested"], 1)
-                self.assertEqual(listener.recv(100), ("ESPHOLE_UPDATE_V1 " + token).encode())
+                self.assertEqual(listener.recv(100), ("DNSHOLE_UPDATE_V1 " + token).encode())
                 with urlopen(Request(base + "update-device", data=json.dumps({"node": "node"}).encode(), method="POST")) as response:
                     self.assertEqual(json.load(response)["requested"], 1)
-                self.assertEqual(listener.recv(100), ("ESPHOLE_UPDATE_V1 " + token).encode())
+                self.assertEqual(listener.recv(100), ("DNSHOLE_UPDATE_V1 " + token).encode())
                 with self.assertRaises(HTTPError) as missing:
                     urlopen(Request(base + "update-device", data=b'{"node":"missing"}', method="POST"))
                 self.assertEqual(missing.exception.code, 409)
@@ -415,7 +464,7 @@ class ContractTests(unittest.TestCase):
     def test_format_vector_and_malformed_artifacts(self):
         fmt = service.blocklist_format
         blob = fmt.encode({"example.com", "ads.example.com"})
-        self.assertEqual(blob.hex(), "4548503202000000010000000000000013000000000b636f6d2e6578616d706c650b042e616473")
+        self.assertEqual(blob.hex(), "4448503202000000010000000000000013000000000b636f6d2e6578616d706c650b042e616473")
         self.assertEqual(list(fmt.decode(blob, service.normalize)), ["example.com", "ads.example.com"])
         for bad in (blob[:-1], blob + b"x", blob[:12] + b"\x01" + blob[13:], blob[:20] + b"\x01" + blob[21:]):
             with self.assertRaises(ValueError):

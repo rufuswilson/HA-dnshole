@@ -1,7 +1,7 @@
 """Format 2: independently decodable blocks of prefix-compressed names."""
 import struct
 
-MAGIC = b"EHP2"
+MAGIC = b"DHP2"
 BLOCK_SIZE = 64
 MAX_BLOB_SIZE = 0xE00000
 MAX_COUNT = 0xE00000 // 8  # independent bound on generator memory and decode work
@@ -15,7 +15,7 @@ def reverse_labels(name):
 
 def encode(domains):
     names = sorted(reverse_labels(name).encode("ascii") for name in domains)
-    if not names or len(names) > MAX_COUNT:
+    if len(names) > MAX_COUNT:
         raise ValueError("domain count outside format limits")
     blocks, offsets = bytearray(), [0]
     for start in range(0, len(names), BLOCK_SIZE):
@@ -41,7 +41,7 @@ def decode(blob, normalize):
     if len(blob) < HEADER.size or len(blob) > MAX_BLOB_SIZE:
         raise ValueError("invalid artifact size")
     magic, count, block_count = HEADER.unpack_from(blob)
-    if magic != MAGIC or not 1 <= count <= MAX_COUNT or block_count != (count + BLOCK_SIZE - 1) // BLOCK_SIZE:
+    if magic != MAGIC or not 0 <= count <= MAX_COUNT or block_count != (count + BLOCK_SIZE - 1) // BLOCK_SIZE:
         raise ValueError("invalid artifact header")
     data_start = HEADER.size + (block_count + 1) * OFFSET.size
     if data_start > len(blob):

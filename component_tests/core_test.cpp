@@ -1,10 +1,10 @@
-#include "../components/esp_hole/core.h"
+#include "../components/dnshole/core.h"
 #include <cassert>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <vector>
-using namespace esphome::esp_hole;
+using namespace esphome::dnshole;
 class Memory : public Reader {
  public:
   std::vector<uint8_t> bytes;
@@ -67,6 +67,14 @@ int main(int argc, char **argv) {
   assert(parse_query(q, sizeof(q), name, sizeof(name), parsed));
   local.assign(q, q + sizeof(q)); assert(local_response(local.data(), parsed, 2) == sizeof(q));
   assert(local[3] == 2 && local[11] == 0);
+  Memory empty;
+  empty.bytes = {'E', 'H', 'P', '2', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  Store empty_store(empty);
+  assert(empty_store.validate());
+  assert(empty_store.count() == 0 && empty_store.size() == 16);
+  assert(empty_store.match("example.com") == Match::NO);
+  empty.bytes[12] = 1; assert(!empty_store.validate());
+  empty.bytes[12] = 0; empty.bytes.pop_back(); assert(!empty_store.validate());
   m.bytes[0] = 'X'; assert(!s.validate()); assert(s.match("example.com") == Match::ERROR);
   m.bytes[0] = 'E'; m.bytes.pop_back(); assert(!s.validate());
 }
