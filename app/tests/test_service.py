@@ -6,7 +6,8 @@ import sys
 import tempfile
 import threading
 import unittest
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -16,6 +17,55 @@ import sync_display
 
 
 class ContractTests(unittest.TestCase):
+    def test_partition_reports_and_feasibility(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            g.manifest = {"size": 100}
+            def report(name, size):
+                return {"node": name, "partitions": [{"name": "esphole", "type": 1,
+                        "subtype": 64, "offset": 65536, "size": size}]}
+            g.record_node(report("small", 99))
+            g.record_node(report("exact", 100))
+            statuses = {entry["node"]: entry for entry in g.node_status()}
+            self.assertFalse(statuses["small"]["fits"])
+            self.assertTrue(statuses["exact"]["fits"])
+            g.record_node(report("large", service.blocklist_format.MAX_BLOB_SIZE + 1))
+            g.manifest = {"size": service.blocklist_format.MAX_BLOB_SIZE + 1}
+            self.assertFalse({entry["node"]: entry for entry in g.node_status()}["large"]["fits"])
+            g.manifest = {"size": 100}
+            g.record_node({"node": "missing", "partitions": []})
+            self.assertIsNone({entry["node"]: entry for entry in g.node_status()}["missing"]["fits"])
+            g.nodes["small"]["received"] -= 901
+            self.assertIsNone({entry["node"]: entry for entry in g.node_status()}["small"]["fits"])
+            g.manifest = None
+            self.assertIsNone(g.node_status()[0]["fits"])
+            for invalid in ({"node": "<unsafe>", "partitions": []},
+                            {"node": "node", "partitions": [{"name": "x"}]},
+                            {"node": "node", "partitions": report("node", 0)["partitions"]},
+                            {"node": "node", "partitions": [report("node", 1)["partitions"][0]] * 33}):
+                with self.assertRaises(ValueError):
+                    g.record_node(invalid)
+
+    def test_partition_report_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            server = service.ThreadingHTTPServer(("127.0.0.1", 0), service.handler(g))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/node-report"
+                body = json.dumps({"node": "esp-a", "partitions": [{"name": "esphole", "type": 1,
+                                   "subtype": 64, "offset": 65536, "size": 65536}]}).encode()
+                with urlopen(Request(url, data=body, method="POST")) as response:
+                    self.assertEqual(response.status, 204)
+                self.assertEqual(g.node_status()[0]["capacity"], 65536)
+                for bad in (b'{}', b'x' * 8193):
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url, data=bad, method="POST"))
+                    self.assertEqual(error.exception.code, 400)
+            finally:
+                server.shutdown(); server.server_close(); thread.join()
+
     def test_catalog_sources_are_selected_and_old_config_is_preserved(self):
         config = {"hagezi": {"multi_list": "Pro"},
                   "sources": [{"url": "https://example.com/custom", "required": False}]}

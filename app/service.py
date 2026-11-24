@@ -166,7 +166,51 @@ class Generator:
         self.source_results = []
         self.last_success = None
         self.manifest = None
+        self.nodes = {}
+        self.nodes_lock = threading.Lock()
         self.restore()
+
+    def record_node(self, report):
+        if not isinstance(report, dict) or set(report) != {"node", "partitions"}:
+            raise ValueError("invalid node report")
+        node, partitions = report["node"], report["partitions"]
+        if not isinstance(node, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", node):
+            raise ValueError("invalid node name")
+        if not isinstance(partitions, list) or len(partitions) > 32:
+            raise ValueError("invalid partitions")
+        clean, names = [], set()
+        for part in partitions:
+            if not isinstance(part, dict) or set(part) != {"name", "type", "subtype", "offset", "size"}:
+                raise ValueError("invalid partition")
+            name = part["name"]
+            if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,16}", name) or name in names:
+                raise ValueError("invalid partition name")
+            if any(type(part[k]) is not int or not 0 <= part[k] <= limit for k, limit in
+                   (("type", 255), ("subtype", 255), ("offset", 0xffffffff), ("size", 0xffffffff))):
+                raise ValueError("invalid partition values")
+            if part["size"] == 0 or part["offset"] + part["size"] > 0x100000000:
+                raise ValueError("invalid partition bounds")
+            clean.append(dict(part))
+            names.add(name)
+        with self.nodes_lock:
+            if node not in self.nodes and len(self.nodes) >= 64:
+                raise ValueError("node report limit reached")
+            self.nodes[node] = {"node": node, "partitions": clean,
+                                "last_seen": datetime.now(timezone.utc).isoformat(),
+                                "received": time.monotonic()}
+
+    def node_status(self):
+        now = time.monotonic()
+        size = self.manifest["size"] if self.manifest else None
+        with self.nodes_lock:
+            nodes = [dict(node) for node in self.nodes.values()]
+        for node in nodes:
+            node["stale"] = now - node.pop("received") > 900
+            slots = [p["size"] for p in node["partitions"] if p["name"] == "esphole" and p["type"] == 1]
+            node["capacity"] = slots[0] if len(slots) == 1 else None
+            node["fits"] = (size <= min(node["capacity"], blocklist_format.MAX_BLOB_SIZE) if size is not None and node["capacity"] is not None
+                            and not node["stale"] else None)
+        return sorted(nodes, key=lambda node: node["node"])
 
     def restore(self):
         try:
@@ -279,7 +323,7 @@ def handler(generator, admin=False):
             if admin and self.path.split("?")[0].endswith("/health"):
                 return self.send(200, b"ok", "text/plain")
             if admin and self.path.split("?")[0].endswith("/status"):
-                status = {"manifest": generator.manifest, "error": generator.error, "refreshing": generator.lock.locked(), "last_success": generator.last_success, "sources": generator.source_results}
+                status = {"manifest": generator.manifest, "error": generator.error, "refreshing": generator.lock.locked(), "last_success": generator.last_success, "sources": generator.source_results, "nodes": generator.node_status()}
                 return self.send(200, json.dumps(status).encode(), "application/json")
             if admin:
                 return self.send(200, Path(__file__).with_name("dashboard.html").read_bytes(), "text/html; charset=utf-8")
@@ -294,6 +338,21 @@ def handler(generator, admin=False):
             return self.send(503 if self.path == "/manifest.json" else 404, b"Unavailable", "text/plain")
 
         def do_POST(self):
+            if not admin and self.path == "/node-report":
+                try:
+                    if self.headers.get("Transfer-Encoding") is not None:
+                        raise ValueError("transfer encoding not supported")
+                    raw_length = self.headers.get("Content-Length", "")
+                    if not raw_length.isascii() or not raw_length.isdecimal() or not 1 <= int(raw_length) <= 8192:
+                        raise ValueError("invalid report length")
+                    self.connection.settimeout(3)
+                    body = self.rfile.read(int(raw_length))
+                    if len(body) != int(raw_length):
+                        raise ValueError("incomplete report")
+                    generator.record_node(json.loads(body))
+                except (ValueError, UnicodeError, OSError, RecursionError):
+                    return self.send(400, b"Invalid report", "text/plain")
+                return self.send(204, b"", "text/plain")
             if admin and self.path.split("?")[0].endswith("/refresh"):
                 threading.Thread(target=generator.refresh, daemon=True).start()
                 self.send_response(303)

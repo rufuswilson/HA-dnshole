@@ -58,6 +58,9 @@
     .empty { color:var(--muted); padding:24px 20px; margin:0; }
     details { margin-top:22px; padding:0 20px; }
     summary { padding:17px 0; cursor:pointer; font-weight:700; }
+    .source-name details { margin:2px 0 0; padding:0; color:var(--muted); font-size:12px; font-weight:400; }
+    .source-name summary { padding:0; font-weight:400; }
+    .source-name details ul { padding-left:20px; }
     dl { display:grid; grid-template-columns:130px 1fr; gap:12px 20px; margin:0; padding:0 0 20px; font-size:13px; }
     dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; font-family:ui-monospace,Consolas,monospace; }
     .footer { color:var(--muted); font-size:12px; margin-top:22px; }
@@ -85,6 +88,11 @@
     <div class="metric"><p class="metric-label">Domains in list</p><div class="metric-value" id="count">—</div></div>
     <div class="metric"><p class="metric-label">Binary size</p><div class="metric-value" id="size">—</div></div>
     <div class="metric"><p class="metric-label">Last successful refresh</p><div class="metric-value time" id="updated">—</div></div>
+  </section>
+  <section>
+    <div class="section-heading"><h2>Devices</h2><span class="caption">Capacity for the current artifact</span></div>
+    <div class="card"><ul class="source-list" id="nodes"></ul><p class="empty" id="nodes-empty">No device reports received yet.</p></div>
+    <p class="footer">Capacity reports can become stale. Size fit does not guarantee an update: nodes must verify capacity and artifact integrity themselves.</p>
   </section>
   <section>
     <div class="section-heading"><h2>Sources</h2><span class="caption">New domains contributed to the last build</span></div>
@@ -122,6 +130,32 @@
     const date = data.last_success ? new Date(data.last_success) : null;
     $('updated').textContent = date && !Number.isNaN(date.getTime()) ? date.toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'}) : 'Not recorded';
     $('version').textContent = m ? m.version : '—'; $('digest').textContent = m ? m.sha256 : '—'; $('url').textContent = m ? m.url : '—';
+    const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+    const nodeList = $('nodes');
+    const expanded = new Set(Array.from(nodeList.querySelectorAll('details[open]'), item => item.dataset.node));
+    nodeList.replaceChildren();
+    $('nodes-empty').hidden = nodes.length > 0;
+    for (const node of nodes) {
+      const row = document.createElement('li'); row.className = 'source';
+      const name = document.createElement('div'); name.className = 'source-name';
+      const label = document.createElement('span'); label.textContent = node.node; name.append(label);
+      if (Array.isArray(node.partitions) && node.partitions.length) {
+        const details = document.createElement('details'); details.dataset.node = node.node; details.open = expanded.has(node.node);
+        const summary = document.createElement('summary'); summary.textContent = 'Partition table';
+        const entries = document.createElement('ul');
+        for (const p of node.partitions) {
+          const entry = document.createElement('li');
+          entry.textContent = p.name + ': ' + Number(p.size).toLocaleString() + ' bytes at 0x' + Number(p.offset).toString(16);
+          entries.append(entry);
+        }
+        details.append(summary, entries); name.append(details);
+      }
+      const detail = document.createElement('span'); detail.className = 'source-detail';
+      const capacity = node.capacity == null ? 'No blocklist partition reported' : (node.capacity / 1024).toLocaleString(undefined, {maximumFractionDigits: 1}) + ' KiB capacity';
+      const fit = node.stale ? 'stale report' : !m ? 'no artifact' : node.fits === true ? 'current artifact fits' : node.fits === false ? 'current artifact too large' : 'fit unknown';
+      detail.textContent = capacity + ' · ' + fit + ' · last seen ' + new Date(node.last_seen).toLocaleString();
+      row.append(name, detail); nodeList.append(row);
+    }
     const list = $('sources'); list.replaceChildren();
     const sources = Array.isArray(data.sources) ? data.sources : [];
     $('sources-empty').hidden = sources.length > 0;

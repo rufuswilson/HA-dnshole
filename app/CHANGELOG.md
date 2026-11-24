@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Show reported device partition capacity and whether the current artifact fits. Reports are advisory and expire after 15 minutes.
+
 ## 0.3.3
 
 - Animate the refresh arrows while a list is being refreshed, respecting reduced-motion preferences.
