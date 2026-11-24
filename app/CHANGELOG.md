@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed bug in IPV4 byte ordering
+
 ## 0.4.0
 
 - Add a dashboard DNS test for a selected reporting device and domain.

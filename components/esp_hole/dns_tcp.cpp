@@ -68,7 +68,7 @@ bool upstream_query(uint32_t address, uint16_t port, const DnsQuery &parsed,
   int64_t now = now_ms();
   int64_t deadline = now + DEADLINE_MS;
   bool ok = now >= 0 && nonblocking(fd);
-  sockaddr_in remote{}; remote.sin_family = AF_INET; remote.sin_port = htons(port); remote.sin_addr.s_addr = address;
+  sockaddr_in remote{}; remote.sin_family = AF_INET; remote.sin_port = htons(port); remote.sin_addr.s_addr = htonl(address);
   if (ok && connect(fd, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) < 0) {
     if (errno != EINPROGRESS || !ready(fd, true, deadline)) ok = false;
     else {

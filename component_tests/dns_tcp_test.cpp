@@ -82,7 +82,7 @@ int main() {
     close(fd); close(upstream);
   });
   int pair[2]; assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
-  uint32_t addr = htonl(INADDR_LOOPBACK);
+  uint32_t addr = INADDR_LOOPBACK;
   uint8_t qbuf[MAX_DNS_PACKET], rbuf[MAX_TCP_DNS_RESPONSE];
   std::thread server([&] { serve_tcp_client(pair[1], &addr, 1, port, qbuf, rbuf, handler, nullptr); close(pair[1]); });
   send_query(pair[0], query, sizeof(query));
