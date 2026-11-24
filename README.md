@@ -1,6 +1,6 @@
 # DNShole Home Assistant App
 
-DNShole generates blocklists in Home Assistant and distributes them to an ESPHome DNS component running on an ESP32. This is an experimental project: Home Assistant installation and hardware operation have not yet been verified, so keep an independent DNS resolver available.
+DNShole generates blocklists in Home Assistant and distributes them to an ESPHome DNS component running on an ESP32. The app and component are running in a real Home Assistant Supervisor and ESP32 deployment. The project remains experimental; keep an independent DNS resolver available.
 
 The project code may be used and configured for your own devices under the terms in [LICENSE](LICENSE), including making the copies needed to obtain, install, build, and run it. The license does not grant permission to modify or redistribute the project code. Third-party materials and blocklists have their own terms.
 
@@ -29,11 +29,11 @@ esp32:
     - name: dnshole_a
       type: data
       subtype: 0x40
-      size: 0x10000
+      size: 1179648
     - name: dnshole_b
       type: data
       subtype: 0x41
-      size: 0x10000
+      size: 1179648
 
 ethernet:
   type: LAN8720
@@ -52,12 +52,13 @@ ota:
 
 dnshole:
   host: 192.168.1.xxx  # Generator server's LAN IPv4 address.
+  publisher_public_key: !secret dnshole_publisher_public_key
   upstream:
     - 1.1.1.1
     - 1.0.0.1
 ```
 
-Start the DNShole app and publish a list that fits both 64 KiB list partitions. Copy the publisher public key from the dashboard's **Publication details** into ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, then build and install the node firmware. These small partitions are intended for testing and many real blocklists will not fit; use a device with more flash and a suitably sized layout for larger lists. The two slots allow rollback; a single slot may be used with the limitations described in the [component documentation](components/dnshole/README.md). Changing a partition table requires a verified full-flash migration and backup.
+Start the DNShole app and publish a list that fits both 64 KiB list partitions. Copy the publisher public key from the dashboard's **Publication details** into ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, then build and install the node firmware. The key enables signature verification and replay protection for updates. If you omit `publisher_public_key`, updates are unauthenticated and lack replay protection; anyone able to replace the manifest and list can supply an arbitrary list. These small partitions are intended for testing and many real blocklists will not fit; use a device with more flash and a suitably sized layout for larger lists. The two slots allow rollback; a single slot may be used with the limitations described in the [component documentation](components/dnshole/README.md). Changing a partition table requires a verified full-flash migration and backup.
 
 ## Complete board example
 
@@ -130,11 +131,13 @@ dnshole:
     list_installed: DNS List Installed
 ```
 
-The port settings and entities are optional. The two 8 MiB list slots provide update rollback; both must fit the generated list. ESPHome requires the experimental ESP-IDF setting above for OTA with 32 MiB of flash. Other boards and larger lists require a layout sized for the actual flash, firmware and list. A partition-table change requires a verified full-flash migration and backup. Serial-flash the initial image, retain recovery access, and verify the device and DNS responses before using it as a resolver. This prototype has not been tested on hardware; keep an independent resolver available. See the [component documentation](components/dnshole/README.md) for details.
+The port settings and entities are optional. The two 8 MiB list slots provide update rollback; both must fit the generated list. ESPHome requires the experimental ESP-IDF setting above for OTA with 32 MiB of flash. Other boards and larger lists require a layout sized for the actual flash, firmware and list. A partition-table change requires a verified full-flash migration and backup. Serial-flash the initial image, retain recovery access, and verify the device and DNS responses before using it as a resolver. Keep an independent resolver available. See the [component documentation](components/dnshole/README.md) for details.
 
 ## Configure and run
 
 Add `https://github.com/rufuswilson/HA-DNShole` as a Home Assistant App repository. Install **DNShole Dashboard**, configure it, and start it. Home Assistant OS and Supervisor are required. Supervisor builds the app locally; no prebuilt image is provided.
+
+The app configuration lists `aarch64`, `amd64`, and `armv7`, but a working installation does not verify every architecture or Supervisor version. Interrupted and corrupted transfers, signature and replay protection, and backup and restore also require verification on the target deployment; see [release work](DEVELOPMENT.md#release-work).
 
 By default, the app detects the primary connected host IPv4 address and Home Assistant's mapped distribution port to form the advertised URL. The dashboard shows the published binary URL in Publication details. Configure each node's generator host and port to match an address it can reach. The app requires Supervisor network information (`hassio_api`) for automatic detection. The app configuration also controls the refresh interval, the number of recent publications retained, and whether private-network source URLs are allowed.
 
