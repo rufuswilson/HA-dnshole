@@ -47,7 +47,7 @@
     .section-heading { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin:0 0 12px; }
     .device-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px 12px; }
     .device-refresh:disabled { opacity:.65; cursor:wait; }
-    .device-list { display:grid; gap:12px; list-style:none; padding:0; margin:0; }
+    .device-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 320px),1fr)); gap:12px; list-style:none; padding:0; margin:0; }
     .device-card { padding:18px 20px; min-width:0; }
     .device-header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
     .device-name { font-weight:750; overflow-wrap:anywhere; min-width:0; padding-top:7px; }
@@ -61,7 +61,7 @@
     .indicator-symbol { display:grid; place-items:center; width:20px; height:20px; font-size:20px; font-weight:700; line-height:1; }
     .indicator-symbol svg { width:20px; height:20px; display:block; }
     .storage-icon { position:relative; }
-    .storage-badge { position:absolute; right:-3px; bottom:-3px; display:grid; place-items:center; width:15px; height:15px; border-radius:50%; background:var(--surface); font-size:12px; font-weight:800; line-height:1; }
+    .storage-badge { position:absolute; right:-3px; bottom:-3px; display:grid; place-items:center; min-width:15px; height:15px; padding:0 2px; border-radius:8px; background:var(--surface); font-size:11px; font-weight:800; line-height:1; }
     button.indicator:disabled { cursor:default; opacity:.65; }
     .indicator:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
     @media (prefers-reduced-motion: no-preference) { .indicator[data-state="updating"] .indicator-symbol { animation:spin 1.2s linear infinite; } }
@@ -73,7 +73,11 @@
     .test-form label { display:grid; gap:5px; flex:1 1 200px; font-weight:650; font-size:13px; }
     .test-form input, .test-form select { width:100%; height:44px; border:1px solid var(--line); border-radius:10px; padding:8px 12px; background:var(--surface); color:var(--text); font:inherit; }
     .test-result { flex-basis:100%; margin:0; overflow-wrap:anywhere; }
-    .settings-form { display:grid; gap:16px; padding:0 0 20px; }
+    .settings-form { display:grid; gap:16px; padding:20px; }
+    .settings-form details { margin:0; padding:0 16px; }
+    .settings-form details[open] { padding-bottom:16px; }
+    .settings-form details summary { padding:12px 0; }
+    .settings-section { margin-top:28px; }
     .settings-form h3 { margin:10px 0 0; font-size:15px; }
     .settings-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; }
     .settings-grid label, .settings-form > label { display:grid; gap:6px; font-size:13px; font-weight:650; }
@@ -128,34 +132,36 @@
   <section>
     <div class="section-heading"><h2>Devices</h2><div class="device-actions"><button class="theme device-refresh" id="refresh-devices" type="button">Refresh device list</button><button class="theme device-refresh" id="update-devices" type="button">Update all</button></div></div>
     <ul class="device-list" id="nodes"></ul><p class="card empty" id="nodes-empty">No device reports received yet.</p>
-    <p class="footer">Devices send reports periodically. Refresh asks compatible devices to report now; updating asks them to check the published list. Requests do not guarantee a response. Reports can become stale. Size fit does not guarantee an update: nodes must verify capacity and artifact integrity themselves.</p><p class="caption" id="device-refresh-status" role="status" aria-live="polite"></p>
+    <p class="footer">Devices report periodically; refresh and update requests may not receive a response. On the storage icon, the first symbol shows whether the list fits in one reported partition; the second shows whether it fits in both. A second symbol appears when more than one partition is reported. Hover or focus on the icon for details. Stale or missing reports and missing lists produce unknown results. A size check does not guarantee an update.</p><p class="caption" id="device-refresh-status" role="status" aria-live="polite"></p>
   </section>
   <section>
     <div class="section-heading"><h2>Test a domain</h2></div>
     <form class="card test-form" id="test-form">
       <label>Device<select id="test-device" required><option value="">Select a device</option></select></label>
       <label>Domain<input id="test-domain" type="text" placeholder="example.com" maxlength="254" required></label>
+      <label>Record type<select id="test-type"><option value="A">A</option><option value="AAAA">AAAA</option></select></label>
       <button class="refresh" id="test-submit" type="submit">Test domain</button>
       <p class="test-result" id="test-result" role="status" aria-live="polite"></p>
     </form>
-    <p class="footer">Sends an A query to the selected device. NXDOMAIN can also come from upstream, so it does not by itself prove the domain is blocked.</p>
+    <p class="footer">Sends the selected query type to the selected device. NXDOMAIN can also come from upstream, so it does not by itself prove the domain is blocked.</p>
   </section>
-  <details class="card" id="settings-panel"><summary>Lists &amp; allowlist</summary>
-    <form class="settings-form" id="settings-form">
+  <section class="settings-section" aria-labelledby="settings-title">
+    <div class="section-heading"><h2 id="settings-title">Lists &amp; allowlist</h2></div>
+    <form class="card settings-form" id="settings-form">
       <p class="caption">Select sources for the next build. Clear all sources to publish an empty list. Required sources must succeed; optional sources may be omitted.</p>
-      <h3>HaGeZi presets</h3><div class="settings-grid" id="settings-groups"></div><div class="checks" id="settings-checks"></div>
-      <p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> &#183; <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p>
-      <h3>Custom sources</h3><div id="custom-sources"></div><button class="theme" type="button" id="add-source">Add source</button>
+      <details class="card"><summary>HaGeZi presets</summary><div class="settings-grid" id="settings-groups"></div><div class="checks" id="settings-checks"></div>
+      <p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> &#183; <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p></details>
+      <details class="card"><summary>Custom sources</summary><div id="custom-sources"></div><button class="theme" type="button" id="add-source">Add source</button></details>
       <label>Allowlist, one domain per line<textarea id="allowlist" placeholder="example.com"></textarea></label>
       <p class="caption">Allowlist entries remove exact domains. A blocked parent can still block an allowed subdomain.</p>
       <button class="refresh" type="submit" id="save-settings">Save and refresh</button><p class="caption" id="settings-message" role="status" aria-live="polite"></p>
     </form>
-    <section aria-labelledby="source-results-title">
+    <section class="card" style="margin-top:16px;padding:20px" aria-labelledby="source-results-title">
       <div class="section-heading"><h2 id="source-results-title">Source results</h2></div>
       <div><ul class="source-list" id="sources"></ul><p class="empty" id="sources-empty">No source results yet.</p></div>
       <p class="footer">Sources can overlap, so contribution counts depend on their order.</p>
     </section>
-  </details>
+  </section>
   <details class="card"><summary>Publication details</summary><dl><dt>Version</dt><dd id="version">&#8212;</dd><dt>SHA-256</dt><dd id="digest">&#8212;</dd><dt>Artifact size</dt><dd id="artifact-size">&#8212;</dd><dt>Binary URL</dt><dd id="url">&#8212;</dd></dl></details>
 </main>
 <script>
@@ -259,10 +265,14 @@
       const fit = node.stale ? 'stale report' : !m ? 'no published artifact' : node.fits === true ? (nearlyFull ? 'artifact fits, less than 10% free' : 'current artifact fits') : node.fits === false ? 'current artifact too large' : 'artifact fit unknown';
       const fitState = node.stale || !m || node.fits == null ? 'unknown' : nearlyFull ? 'warning' : node.fits === true ? 'fit' : 'too-large';
       const fitIcon = document.createElement('span'); fitIcon.className = 'indicator storage-icon'; fitIcon.dataset.state = fitState;
-      fitIcon.title = 'Storage: ' + fit; fitIcon.setAttribute('role', 'img'); fitIcon.setAttribute('aria-label', fitIcon.title); fitIcon.tabIndex = 0;
+      const slotCount = Array.isArray(node.partitions) ? node.partitions.filter(p => p.type === 1 && p.name.startsWith('dnshole')).length : 0;
+      const slotResult = value => value === true ? 'fits' : value === false ? 'too small' : 'unknown';
+      fitIcon.title = 'Storage: ' + fit + '. Single slot: ' + slotResult(node.single_slot_fits) + '; dual slot: ' + slotResult(node.dual_slot_fits) + (slotCount === 1 ? '. Badge shows the single-slot result.' : '. Badge: first symbol is single slot, second is dual slot.');
+      fitIcon.setAttribute('role', 'img'); fitIcon.setAttribute('aria-label', fitIcon.title); fitIcon.tabIndex = 0;
       fitIcon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18M7 17h2m3 0h2"/></svg>';
       const fitBadge = document.createElement('span'); fitBadge.className = 'storage-badge'; fitBadge.setAttribute('aria-hidden', 'true');
-      fitBadge.textContent = fitState === 'fit' ? '\u2713' : fitState === 'too-large' ? '\u00d7' : fitState === 'warning' ? '!' : '?';
+      const slotSymbol = value => value === true ? '\u2713' : value === false ? '\u00d7' : '?';
+      fitBadge.textContent = slotSymbol(node.single_slot_fits) + (slotCount === 1 ? '' : slotSymbol(node.dual_slot_fits));
       fitIcon.append(fitBadge);
       const versionText = node.list_version ? 'Version ' + node.list_version : 'Version unavailable';
       const updating = !node.stale && node.update_state === 'updating';
@@ -280,24 +290,18 @@
       updateIcon.append(symbol);
       updateIcon.addEventListener('click', () => { updateIcon.disabled = true; updateIcon.dataset.state = 'updating'; setUpdateSymbol(symbol, 'updating'); return updateDevice(node.node, node.last_seen); });
       indicators.append(fitIcon, updateIcon); header.append(name, indicators); row.append(header);
-      if (node.firmware) {
-        const partition = node.partitions.find(p => p.type === 0 && p.offset === node.firmware.offset);
-        if (partition) {
-          const usage = document.createElement('div');
-          const percent = (100 * node.firmware.size / partition.size).toLocaleString(undefined, {maximumFractionDigits: 1});
-          usage.textContent = (node.stale ? 'Last reported firmware usage: ' : 'Firmware usage: ') + percent + '%';
-          usage.title = Number(node.firmware.size).toLocaleString() + ' / ' + Number(partition.size).toLocaleString() +
-            ' bytes (' + partition.name + '). ESP-IDF image length; secure boot signature data and padding may be additional. This is not an OTA fit check.';
-          row.append(usage);
-        }
-      }
       if (Array.isArray(node.partitions) && node.partitions.length) {
         const details = document.createElement('details'); details.dataset.node = node.node; details.open = expanded.has(node.node);
-        const summary = document.createElement('summary'); summary.textContent = 'Partition table';
+        const summary = document.createElement('summary'); summary.textContent = 'Details';
         const entries = document.createElement('ul');
         for (const p of node.partitions) {
           const entry = document.createElement('li');
           entry.textContent = p.name + ': ' + Number(p.size).toLocaleString() + ' bytes at 0x' + Number(p.offset).toString(16);
+          if (node.firmware && p.type === 0 && p.offset === node.firmware.offset) {
+            const percent = (100 * node.firmware.size / p.size).toLocaleString(undefined, {maximumFractionDigits: 1});
+            entry.textContent += ' (' + (node.stale ? 'last reported running firmware: ' : 'running firmware: ') + Number(node.firmware.size).toLocaleString() + ' bytes, ' + percent + '% used)';
+            entry.title = 'ESP-IDF image length; secure boot signature data and padding may be additional. This is not an OTA fit check.';
+          }
           entries.append(entry);
         }
         details.append(summary, entries); row.append(details);
@@ -373,7 +377,7 @@
       $('settings-message').textContent = '';
     } catch (error) { $('settings-message').textContent = error.message || 'Could not load list settings.'; }
   }
-  $('settings-panel').addEventListener('toggle', () => { if ($('settings-panel').open && !settingsLoaded) loadSettings(); });
+  loadSettings();
   $('add-source').addEventListener('click', () => addSource());
   $('settings-form').addEventListener('submit', async event => {
     event.preventDefault();
@@ -396,15 +400,15 @@
   $('test-form').addEventListener('submit', async event => {
     event.preventDefault();
     const button = $('test-submit'), result = $('test-result');
-    const node = $('test-device').value, domain = $('test-domain').value.trim();
+    const node = $('test-device').value, domain = $('test-domain').value.trim(), type = $('test-type').value;
     if (!node || !domain) { result.textContent = 'Select a device and enter a domain.'; return; }
-    button.disabled = true; result.textContent = 'Testing ' + domain + ' on ' + node + '...';
+    button.disabled = true; result.textContent = 'Testing ' + domain + ' (' + type + ') on ' + node + '...';
     try {
-      const response = await fetch(endpoint('test-domain'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({node, domain})});
+      const response = await fetch(endpoint('test-domain'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({node, domain, type})});
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Test failed');
       const codes = {0:'NOERROR', 1:'FORMERR', 2:'SERVFAIL', 3:'NXDOMAIN', 4:'NOTIMP', 5:'REFUSED'};
-      result.textContent = node + ' returned ' + (codes[data.rcode] || 'DNS code ' + data.rcode) + ' for ' + data.domain + ', with ' + data.answers + ' answer(s)' + (data.truncated ? ' (response truncated).' : '.');
+      result.textContent = node + ' returned ' + (codes[data.rcode] || 'DNS code ' + data.rcode) + ' for ' + data.domain + ' (' + type + '), with ' + data.answers + ' answer(s)' + (data.truncated ? ' (response truncated).' : '.');
     } catch (error) { result.textContent = error.message || 'Could not test the domain.'; }
     finally { button.disabled = false; }
   });

@@ -21,10 +21,11 @@ const document = {
 };
 const data = {manifest: null, refreshing: false, sources: [], nodes: []};
 const requests = [];
+const settingsData = {catalog:{groups:{multi:['pro']}, lists:{pro:'https://example.com', fake:'https://example.com/fake'}, display:{multi:'Multi',pro:'Pro',fake:'Fake'}}, settings:{hagezi:{multi:'Pro',fake:true},sources:[],allowlist:['example.com']}};
 let fail = false;
 const context = {
   document, location: {pathname: '/ingress/token/'}, localStorage: {getItem() {}, setItem() {}},
-  fetch: async (url, options) => { requests.push({url, options}); return {ok: !fail, json: async () => url.endsWith('/test-domain') ? {domain:'example.com', rcode:3, answers:0, truncated:false} : options.method === 'POST' ? {requested: 1, unsupported: 1, failed: 0} : data}; },
+  fetch: async (url, options) => { requests.push({url, options}); return {ok: !fail, json: async () => url.endsWith('/test-domain') ? {domain:'example.com', rcode:3, answers:0, truncated:false} : url.endsWith('/settings') ? settingsData : options.method === 'POST' ? {requested: 1, unsupported: 1, failed: 0} : data}; },
   setTimeout() { return 1; }, clearTimeout() {}, console,
 };
 const html = fs.readFileSync(path.join(__dirname, '..', 'dashboard.html'), 'utf8');
@@ -32,19 +33,19 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 vm.runInNewContext(script, context);
 (async () => {
   await new Promise(setImmediate); // Let the initial status request complete.
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 2);
   data.advertised_address = {mode:'automatic', url:'http://192.168.1.9:9123', error:null};
   const button = elements.get('refresh-devices');
   await button.listeners.click();
-  assert.equal(requests.length, 3);
-  assert.equal(requests[1].url, '/ingress/token/refresh-devices');
-  assert.equal(requests[1].options.method, 'POST');
-  assert.equal(requests[2].url, '/ingress/token/status');
+  assert.equal(requests.length, 4);
+  assert.equal(requests[2].url, '/ingress/token/refresh-devices');
+  assert.equal(requests[2].options.method, 'POST');
+  assert.equal(requests[3].url, '/ingress/token/status');
   assert.doesNotMatch(elements.get('status-description').textContent, /Distribution address:/);
   assert.equal(elements.get('device-refresh-status').textContent, 'Requested a report from 1 device(s); 1 do not support this request.');
   assert.equal(button.disabled, false);
   await elements.get('update-devices').listeners.click();
-  assert.equal(requests[3].url, '/ingress/token/update-devices');
+  assert.equal(requests[4].url, '/ingress/token/update-devices');
   assert.equal(elements.get('device-refresh-status').textContent, 'Requested a list check from 1 device(s); 1 do not support this request.');
   data.manifest = {count: 0, size: 16, version: 'empty', sha256: 'a'.repeat(64), url: 'http://example/list'};
   await button.listeners.click();
@@ -54,7 +55,7 @@ vm.runInNewContext(script, context);
   assert.equal(elements.get('artifact-size').textContent, '16 bytes');
   data.manifest = {count: 1, size: 100, version: 'abc', sha256: 'a'.repeat(64), url: 'http://example/list'};
   data.nodes = [
-    {node: 'up-to-date', partitions: [{name: 'ota_0', type: 0, size: 4096, offset: 65536}, {name: 'dnshole_a', size: 1024, offset: 4096}], firmware: {offset: 65536, size: 2048}, list_version: 'a'.repeat(24), list_status: 'current', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
+    {node: 'up-to-date', partitions: [{name: 'ota_0', type: 0, size: 4096, offset: 65536}, {name: 'dnshole_a', type: 1, size: 1024, offset: 4096}], firmware: {offset: 65536, size: 2048}, single_slot_fits: true, dual_slot_fits: null, list_version: 'a'.repeat(24), list_status: 'current', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
     {node: 'old', partitions: [], list_version: 'b'.repeat(24), list_status: 'obsolete', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
     {node: 'unknown', partitions: [], list_version: null, list_status: 'unknown', last_seen: '2026-01-01T00:00:00Z'},
   ];
@@ -64,13 +65,17 @@ vm.runInNewContext(script, context);
   const versionBadge = row => indicators(row)[1];
   assert.equal(rows[0].className, 'card device-card');
   assert.equal(rows[0].children[0].children[0].textContent, 'up-to-date');
-  assert.equal(rows[0].children[1].textContent, 'Firmware usage: 50%');
-  assert.match(rows[0].children[1].title, /2,048 \/ 4,096 bytes \(ota_0\)/);
-  assert.equal(rows[0].children[2].children[0].textContent, 'Partition table');
-  assert.match(rows[0].children[3].textContent, /^Last seen /);
+  assert.equal(rows[0].children[1].children[0].textContent, 'Details');
+  const partitions = rows[0].children[1].children[1].children;
+  assert.equal(partitions[0].textContent, 'ota_0: 4,096 bytes at 0x10000 (running firmware: 2,048 bytes, 50% used)');
+  assert.equal(partitions[1].textContent, 'dnshole_a: 1,024 bytes at 0x1000');
+  assert.match(rows[0].children[2].textContent, /^Last seen /);
   assert.equal(indicators(rows[0]).length, 2);
   assert.match(indicators(rows[0])[0].title, /^Storage:/);
-  assert.equal(indicators(rows[0])[0].children[0].textContent, '?');
+  assert.equal(indicators(rows[0])[0].children[0].textContent, '✓');
+  assert.match(indicators(rows[0])[0].title, /Single slot: fits; dual slot: unknown/);
+  assert.equal(indicators(rows[2])[0].children[0].textContent, '??');
+  assert.match(indicators(rows[0])[0].title, /Badge shows the single-slot result/);
   assert.equal(versionBadge(rows[0]).dataset.state, 'fit');
   assert.match(versionBadge(rows[0]).title, /up to date/);
   assert.match(versionBadge(rows[0]).title, /Click to check for the published list and download it if different/);
@@ -81,10 +86,12 @@ vm.runInNewContext(script, context);
   assert.equal(versionBadge(rows[2]).disabled, true);
   elements.get('test-device').value = 'old';
   document.getElementById('test-domain').value = 'example.com';
+  document.getElementById('test-type').value = 'AAAA';
   await elements.get('test-form').listeners.submit({preventDefault() {}});
   const testRequest = requests.find(request => request.url.endsWith('/test-domain'));
   assert.equal(JSON.parse(testRequest.options.body).node, 'old');
-  assert.match(elements.get('test-result').textContent, /NXDOMAIN for example.com/);
+  assert.equal(JSON.parse(testRequest.options.body).type, 'AAAA');
+  assert.match(elements.get('test-result').textContent, /NXDOMAIN for example.com \(AAAA\)/);
   await versionBadge(rows[1]).listeners.click();
   const targeted = requests.find(request => request.url.endsWith('/update-device'));
   assert.equal(targeted.options.method, 'POST');
@@ -107,8 +114,6 @@ vm.runInNewContext(script, context);
     if (url.endsWith('/settings') && options.method !== 'POST') return {ok:true, json:async () => ({catalog:{groups:{multi:['pro']}, lists:{pro:'https://example.com', fake:'https://example.com/fake'}, display:{multi:'Multi',pro:'Pro',fake:'Fake'}}, settings:{hagezi:{multi:'Pro',fake:true},sources:[],allowlist:['example.com']}})};
     return {ok:true, json:async () => url.endsWith('/settings') ? {saved:true} : data};
   };
-  elements.get('settings-panel').open = true;
-  elements.get('settings-panel').listeners.toggle();
   await new Promise(setImmediate);
   assert.equal(elements.get('settings-groups').children.length, 1);
   assert.equal(elements.get('settings-checks').children.length, 1);

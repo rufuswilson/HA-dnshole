@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.5
+
+- Improved dashboard UX.
+
 ## 0.5.4
 
 - Show firmware image usage as a percentage of the running app partition.

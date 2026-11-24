@@ -403,11 +403,16 @@ class Generator:
             node["can_update"] = node["can_refresh"] and update_supported
             slots = [p["size"] for p in node["partitions"] if p["name"].startswith("dnshole") and p["type"] == 1]
             node["capacity"] = min(slots) if 1 <= len(slots) <= 2 else None
+            comparable = size is not None and not node["stale"] and 1 <= len(slots) <= 2
+            node["single_slot_fits"] = (size <= min(max(slots), blocklist_format.MAX_BLOB_SIZE) if comparable else None)
+            node["dual_slot_fits"] = (size <= min(min(slots), blocklist_format.MAX_BLOB_SIZE) if comparable and len(slots) == 2 else None)
             node["fits"] = (size <= min(node["capacity"], blocklist_format.MAX_BLOB_SIZE) if size is not None and node["capacity"] is not None
                             and not node["stale"] else None)
         return sorted(nodes, key=lambda node: node["node"])
 
-    def test_domain(self, node_name, domain):
+    def test_domain(self, node_name, domain, query_type="A"):
+        if not isinstance(query_type, str) or query_type not in ("A", "AAAA"):
+            raise ValueError("Query type must be A or AAAA")
         if not isinstance(domain, str) or len(domain) > 254 or domain.startswith("*."):
             raise ValueError("Enter a valid domain name")
         name = normalize(domain)
@@ -419,7 +424,7 @@ class Generator:
         if not endpoint:
             raise ValueError("Device is unavailable or its report is stale")
         ident = secrets.randbits(16)
-        question = b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split(".")) + b"\0" + struct.pack("!HH", 1, 1)
+        question = b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split(".")) + b"\0" + struct.pack("!HH", {"A": 1, "AAAA": 28}[query_type], 1)
         packet = struct.pack("!HHHHHH", ident, 0x0100, 1, 0, 0, 0) + question
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.settimeout(15)
@@ -632,10 +637,10 @@ def handler(generator, admin=False):
                     if len(body) != int(raw_length):
                         raise ValueError("Incomplete request")
                     request = json.loads(body)
-                    if (not isinstance(request, dict) or set(request) != {"node", "domain"} or
+                    if (not isinstance(request, dict) or not {"node", "domain"} <= set(request) or set(request) - {"node", "domain", "type"} or
                             not isinstance(request["node"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", request["node"])):
                         raise ValueError("Invalid request")
-                    result = generator.test_domain(request["node"], request["domain"])
+                    result = generator.test_domain(request["node"], request["domain"], request.get("type", "A"))
                     return self.send(200, json.dumps(result).encode(), "application/json")
                 except (ValueError, UnicodeError, RecursionError) as exc:
                     return self.send(400, json.dumps({"error": str(exc)}).encode(), "application/json")

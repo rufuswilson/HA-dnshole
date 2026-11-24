@@ -183,8 +183,10 @@ class ContractTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             def answer():
-                packet, peer = dns.recvfrom(1024)
-                dns.sendto(packet[:2] + struct.pack("!HHHHH", 0x8183, 1, 0, 0, 0) + packet[12:], peer)
+                for expected_type in (1, 28):
+                    packet, peer = dns.recvfrom(1024)
+                    self.assertEqual(struct.unpack("!HH", packet[-4:]), (expected_type, 1))
+                    dns.sendto(packet[:2] + struct.pack("!HHHHH", 0x8183, 1, 0, 0, 0) + packet[12:], peer)
             responder = threading.Thread(target=answer, daemon=True)
             responder.start()
             try:
@@ -192,7 +194,11 @@ class ContractTests(unittest.TestCase):
                 request = lambda data: Request(url, data=json.dumps(data).encode(), method="POST")
                 with urlopen(request({"node": "device", "domain": "Example.COM."})) as response:
                     self.assertEqual(json.load(response), {"domain": "example.com", "rcode": 3, "answers": 0, "truncated": False})
-                for data in ({"node": "device", "domain": "*.example.com"}, {"node": "missing", "domain": "example.com"}):
+                with urlopen(request({"node": "device", "domain": "example.com", "type": "AAAA"})) as response:
+                    self.assertEqual(json.load(response)["rcode"], 3)
+                for data in ({"node": "device", "domain": "*.example.com"}, {"node": "missing", "domain": "example.com"},
+                             {"node": "device", "domain": "example.com", "type": "MX"},
+                             {"node": "device", "domain": "example.com", "type": None}):
                     with self.assertRaises(HTTPError) as error:
                         urlopen(request(data))
                     self.assertEqual(error.exception.code, 400)
@@ -217,6 +223,18 @@ class ContractTests(unittest.TestCase):
             statuses = {entry["node"]: entry for entry in g.node_status()}
             self.assertFalse(statuses["small"]["fits"])
             self.assertTrue(statuses["exact"]["fits"])
+            self.assertFalse(statuses["small"]["single_slot_fits"])
+            self.assertTrue(statuses["exact"]["single_slot_fits"])
+            self.assertIsNone(statuses["exact"]["dual_slot_fits"])
+            two_slots = report("two", 100)
+            two_slots["partitions"].append({**two_slots["partitions"][0], "name": "dnshole_b", "size": 99})
+            g.record_node(two_slots)
+            two = next(node for node in g.node_status() if node["node"] == "two")
+            self.assertTrue(two["single_slot_fits"])
+            self.assertFalse(two["dual_slot_fits"])
+            two_slots["partitions"][1]["size"] = 100
+            g.record_node(two_slots)
+            self.assertTrue(next(node for node in g.node_status() if node["node"] == "two")["dual_slot_fits"])
             g.record_node(report("large", service.blocklist_format.MAX_BLOB_SIZE + 1))
             g.manifest = {"size": service.blocklist_format.MAX_BLOB_SIZE + 1}
             self.assertFalse({entry["node"]: entry for entry in g.node_status()}["large"]["fits"])
