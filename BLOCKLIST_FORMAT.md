@@ -1,6 +1,6 @@
 # Blocklist format 2
 
-This is a provisional generator-to-node contract. Format 2 stores domain names. The app publishes and restores format 2 only. An experimental, manually provisioned ESPHome reader is described in [the component documentation](components/DNShole/README.md).
+This is a provisional generator-to-node contract. Format 2 stores domain names. The app publishes and restores format 2 only. An experimental, manually provisioned ESPHome reader is described in [the component documentation](components/dnshole/README.md).
 
 ## Names and matching
 
@@ -46,7 +46,7 @@ When a validated list is active, reports may include `list_storage`, an object w
 
 A report includes `update_state` (`idle`, `updating`, or `error`) and `list_sha256`: the full lowercase 64-character SHA-256 of the validated list currently used for filtering, or null when unavailable. The dashboard compares the complete digest with the published artifact and displays the first 24 characters as the version. A stale report or missing digest or publication has unknown status. Reports are unauthenticated and can be spoofed. When the refresh listener is available, nodes include `refresh_port` (1024-65535), a 32-character lowercase hexadecimal `refresh_token`, and boolean `can_update` together. The generator may send `DNSHOLE_REPORT_V1 ` or, when `can_update` is true, `DNSHOLE_UPDATE_V1 ` followed by that token as a UDP datagram to the report's source IPv4 address and advertised port. These requests are best-effort, not acknowledgements. The per-boot token is transmitted over unauthenticated HTTP and does not authenticate LAN peers; restrict both report and request traffic to a trusted network.
 
-The dashboard compares the current artifact size with the smallest reported data partition whose name starts with `DNShole`, when there are one or two such partitions, capped at the format's 14 MiB blob limit. Missing or stale reports, absent manifests and reports with zero or more than two matching partitions have an unknown fit. This reports only a size comparison, not the availability of an inactive slot, successful update, authentication, validity of the list or the node's current status. The component updater independently enforces the actual target-slot size, download limit and format constraints; the dashboard report never authorizes an update.
+The dashboard compares the current artifact size with the smallest reported data partition whose name starts with `dnshole`, when there are one or two such partitions, capped at the format's 14 MiB blob limit. Missing or stale reports, absent manifests and reports with zero or more than two matching partitions have an unknown fit. This reports only a size comparison, not the availability of an inactive slot, successful update, authentication, validity of the list or the node's current status. The component updater independently enforces the actual target-slot size, download limit and format constraints; the dashboard report never authorizes an update.
 
 ## Example
 

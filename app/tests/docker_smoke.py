@@ -10,8 +10,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-IMAGE = os.environ.get("DNSHOLE_TEST_IMAGE", "DNShole-ha-test:local")
-name = "DNShole-test-" + uuid.uuid4().hex[:10]
+IMAGE = os.environ.get("DNSHOLE_TEST_IMAGE", "dnshole-ha-test:local")
+name = "dnshole-test-" + uuid.uuid4().hex[:10]
 source, app = name + "-source", name + "-app"
 
 

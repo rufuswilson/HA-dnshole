@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.3
+
+- Fixed some over the top refactoring.
+- Improved dashboard UX.
+
 ## 0.6.2
 
 - Show the active list installation time and DNShole component version on device cards, including an upgrade notice for versions older than the one bundled with the dashboard.

@@ -2,7 +2,7 @@
 
 DNShole is an experimental Home Assistant app and ESPHome component.
 
-The generator publishes and restores format 2, documented in [BLOCKLIST_FORMAT.md](BLOCKLIST_FORMAT.md), with prefix-compressed names for exact comparison. The format and storage limits are provisional. The [component documentation](components/DNShole/README.md) describes its implementation limits and host and device integration checks.
+The generator publishes and restores format 2, documented in [BLOCKLIST_FORMAT.md](BLOCKLIST_FORMAT.md), with prefix-compressed names for exact comparison. The format and storage limits are provisional. The [component documentation](components/dnshole/README.md) describes its implementation limits and host and device integration checks.
 
 ## Tests
 
@@ -22,7 +22,7 @@ python -m unittest discover -s component_tests -v
 With Docker running, build and run the app smoke test:
 
 ```sh
-docker build -t DNShole-ha-test:local app
+docker build -t dnshole-ha-test:local app
 python app/tests/docker_smoke.py
 ```
 
@@ -34,7 +34,7 @@ The weekly catalog workflow checks HaGeZi for additions and missing files, then 
 
 ## Release work
 
-When releasing a component change, update `COMPONENT_VERSION` in `components/DNShole/DNShole.h` and `LATEST_COMPONENT_VERSION` in `app/service.py` together. The app tests detect mismatches. The dashboard can only advertise component upgrades known to its own release.
+When releasing a component change, update `COMPONENT_VERSION` in `components/dnshole/dnshole.h` and `LATEST_COMPONENT_VERSION` in `app/service.py` together. The app tests detect mismatches. The dashboard can only advertise component upgrades known to its own release.
 
 Before release, test the app on supported Supervisor versions and architectures, and test interrupted and corrupted transfers, restart, DNS behavior, signed update verification, replay protection, and backup/restore with the component. Project code use is governed by [LICENSE](LICENSE). Reports and refresh requests remain unauthenticated.
 

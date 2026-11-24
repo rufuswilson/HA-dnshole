@@ -296,7 +296,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             g.manifest = {"size": 100}
             def report(name, size):
-                return {**NODE_STATUS, "node": name, "firmware": None, "dns_port": 53, "partitions": [{"name": "DNShole", "type": 1,
+                return {**NODE_STATUS, "node": name, "firmware": None, "dns_port": 53, "partitions": [{"name": "dnshole", "type": 1,
                         "subtype": 64, "offset": 65536, "size": size}]}
             g.record_node(report("small", 99))
             g.record_node(report("exact", 100))
@@ -370,7 +370,7 @@ class ContractTests(unittest.TestCase):
             self.assertIsNone(g.node_status()[0]["list_installed_at"])
 
     def test_dashboard_component_version_matches_firmware(self):
-        header = (Path(__file__).resolve().parents[2] / "components/DNShole/DNShole.h").read_text(encoding="utf-8")
+        header = (Path(__file__).resolve().parents[2] / "components/dnshole/dnshole.h").read_text(encoding="utf-8")
         self.assertIn(f'COMPONENT_VERSION[] = "{service.LATEST_COMPONENT_VERSION}"', header)
 
     def test_list_storage_report(self):
@@ -396,7 +396,9 @@ class ContractTests(unittest.TestCase):
             g.record_node({**NODE_STATUS, "node": "one", "firmware": None, "dns_port": 53, "partitions": [part("dnshole_a", 120), part("dnshole_app", 1, 0)]})
             g.record_node({**NODE_STATUS, "node": "two", "firmware": None, "dns_port": 53, "partitions": [part("dnshole_a", 200), part("dnshole_b", 90)]})
             g.record_node({**NODE_STATUS, "node": "many", "firmware": None, "dns_port": 53, "partitions": [part("dnshole_a", 200), part("dnshole_b", 200), part("dnshole_c", 200)]})
+            g.record_node({**NODE_STATUS, "node": "case", "firmware": None, "dns_port": 53, "partitions": [part("DNShole_a", 200)]})
             statuses = {n["node"]: n for n in g.node_status()}
+            self.assertIsNone(statuses["case"]["capacity"])
             self.assertEqual(statuses["one"]["capacity"], 120)
             self.assertTrue(statuses["one"]["fits"])
             self.assertEqual(statuses["two"]["capacity"], 90)
@@ -440,7 +442,7 @@ class ContractTests(unittest.TestCase):
             thread.start()
             try:
                 url = f"http://127.0.0.1:{server.server_port}/node-report"
-                body = json.dumps({**NODE_STATUS, "node": "esp-a", "firmware": None, "dns_port": 53, "partitions": [{"name": "DNShole", "type": 1,
+                body = json.dumps({**NODE_STATUS, "node": "esp-a", "firmware": None, "dns_port": 53, "partitions": [{"name": "dnshole", "type": 1,
                                    "subtype": 64, "offset": 65536, "size": 65536}]}).encode()
                 with urlopen(Request(url, data=body, method="POST")) as response:
                     self.assertEqual(response.status, 204)
@@ -700,7 +702,7 @@ class ContractTests(unittest.TestCase):
                     self.assertIsNotNone(status["last_success"])
                     with urlopen(admin_root + "/") as response:
                         page = response.read()
-                        self.assertIn(b"Blocklist overview", page)
+                        self.assertIn(b"<h1>Dashboard</h1>", page)
                         self.assertIn(b"HaGeZi lists are published under GPL-3.0", page)
                         self.assertIn(b"https://github.com/hagezi/dns-blocklists/blob/main/LICENSE", page)
                 finally:

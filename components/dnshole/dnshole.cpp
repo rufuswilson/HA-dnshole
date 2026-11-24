@@ -1,4 +1,4 @@
-#include "DNShole.h"
+#include "dnshole.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/application.h"
@@ -341,7 +341,7 @@ void DNShole::run() {
   esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, nullptr);
   while (it) {
     const esp_partition_t *part = esp_partition_get(it);
-    if (part && strncmp(part->label, "DNShole", 7) == 0) {
+    if (part && strncmp(part->label, "dnshole", 7) == 0) {
       ++matching;
       // Sort by label so partition-table order does not change slot selection.
       if (!slots_[0] || strcmp(part->label, slots_[0]->label) < 0) {
@@ -351,7 +351,7 @@ void DNShole::run() {
     it = esp_partition_next(it);
   }
   if (matching > 2) {
-    ESP_LOGE(TAG, "Found more than two DNShole* data partitions; list storage disabled");
+    ESP_LOGE(TAG, "Found more than two dnshole* data partitions; list storage disabled");
     slots_[0] = slots_[1] = nullptr;
   }
   if (slots_[0]) ESP_LOGI(TAG, "List slot 0: %s", slots_[0]->label);

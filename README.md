@@ -15,7 +15,7 @@ external_components:
       path: components
 
 esphome:
-  name: DNShole
+  name: dnshole
   name_add_mac_suffix: true
 
 esp32:
@@ -50,7 +50,7 @@ api:
 ota:
   - platform: esphome
 
-DNShole:
+dnshole:
   host: 192.168.1.xxx  # Generator server's LAN IPv4 address.
   publisher_public_key: !secret dnshole_publisher_public_key
   upstream:
@@ -58,7 +58,7 @@ DNShole:
     - 1.0.0.1
 ```
 
-Start the DNShole app and publish a list that fits both 64 KiB list partitions. Copy the publisher public key from the dashboard's **Publication details** into ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, then build and install the node firmware. These small partitions are intended for testing and many real blocklists will not fit; use a device with more flash and a suitably sized layout for larger lists. The two slots allow rollback; a single slot may be used with the limitations described in the [component documentation](components/DNShole/README.md). Changing a partition table requires a verified full-flash migration and backup.
+Start the DNShole app and publish a list that fits both 64 KiB list partitions. Copy the publisher public key from the dashboard's **Publication details** into ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, then build and install the node firmware. These small partitions are intended for testing and many real blocklists will not fit; use a device with more flash and a suitably sized layout for larger lists. The two slots allow rollback; a single slot may be used with the limitations described in the [component documentation](components/dnshole/README.md). Changing a partition table requires a verified full-flash migration and backup.
 
 ## Complete board example
 
@@ -66,7 +66,7 @@ This complete example targets the **Waveshare ESP32-P4-Eth** and its wired Ether
 
 ```yaml
 esphome:
-  name: DNShole
+  name: dnshole
   name_add_mac_suffix: true
 
 esp32:
@@ -108,9 +108,9 @@ ota:
 
 external_components:
   - source: github://rufuswilson/HA-DNShole@stable
-    components: [DNShole]
+    components: [dnshole]
 
-DNShole:
+dnshole:
   id: dns_filter
   host: 192.168.1.41  # Replace with the generator's IP address.
   publisher_public_key: !secret dnshole_publisher_public_key
@@ -137,7 +137,7 @@ DNShole:
       name: DNS List Installed
 ```
 
-The port settings and entities are optional. The two 8 MiB list slots provide update rollback; both must fit the generated list. ESPHome requires the experimental ESP-IDF setting above for OTA with 32 MiB of flash. Other boards and larger lists require a layout sized for the actual flash, firmware and list. A partition-table change requires a verified full-flash migration and backup. Serial-flash the initial image, retain recovery access, and verify the device and DNS responses before using it as a resolver. This prototype has not been tested on hardware; keep an independent resolver available. See the [component documentation](components/DNShole/README.md) for details.
+The port settings and entities are optional. The two 8 MiB list slots provide update rollback; both must fit the generated list. ESPHome requires the experimental ESP-IDF setting above for OTA with 32 MiB of flash. Other boards and larger lists require a layout sized for the actual flash, firmware and list. A partition-table change requires a verified full-flash migration and backup. Serial-flash the initial image, retain recovery access, and verify the device and DNS responses before using it as a resolver. This prototype has not been tested on hardware; keep an independent resolver available. See the [component documentation](components/dnshole/README.md) for details.
 
 ## Configure and run
 
@@ -148,7 +148,7 @@ By default, the app detects the primary connected host IPv4 address and Home Ass
 ### Publisher public key secret definition
 
 1. Back up the app data and each node's NVS, then update and start the app. Wait for a successful refresh to publish a signed manifest; if a refresh fails, the previous publication remains available.
-2. Open **Publication details** in the dashboard and copy the publisher public key. Add it to ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, and add `publisher_public_key: !secret dnshole_publisher_public_key` under each node's `DNShole:` configuration.
+2. Open **Publication details** in the dashboard and copy the publisher public key. Add it to ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, and add `publisher_public_key: !secret dnshole_publisher_public_key` under each node's `dnshole:` configuration.
 3. Build and install the updated component firmware on each node through a trusted channel. New firmware requires a signed manifest and the pinned key; older firmware does not verify signatures. Existing lists are not retroactively authenticated.
 
 In ESPHome's `secrets.yaml`, use the complete lowercase key displayed by the dashboard, including its `04` prefix, as a quoted string:
@@ -159,7 +159,7 @@ dnshole_publisher_public_key: "04..."
 
 Replace `04...` with the entire displayed key; it is a placeholder, not a valid key.
 
-The app generates its signing key on first startup. Keep `signing-key.pem` and `sequence.txt` together in Supervisor backups and protect the private key. If the key is lost, a replacement key must be provisioned on every node. Restoring an older sequence can cause nodes to reject publications until the generator's sequence exceeds the value stored on the node. Clearing node NVS loses its replay-protection state. See the [component documentation](components/DNShole/README.md) and [manifest contract](BLOCKLIST_FORMAT.md) for details.
+The app generates its signing key on first startup. Keep `signing-key.pem` and `sequence.txt` together in Supervisor backups and protect the private key. If the key is lost, a replacement key must be provisioned on every node. Restoring an older sequence can cause nodes to reject publications until the generator's sequence exceeds the value stored on the node. Clearing node NVS loses its replay-protection state. See the [component documentation](components/dnshole/README.md) and [manifest contract](BLOCKLIST_FORMAT.md) for details.
 
 For VLANs, NAT, proxies, or other networks where the detected address is not reachable by nodes, set `advertised_url` in the Home Assistant app configuration to an HTTP origin such as `http://192.168.1.2:8080`. Set it to `auto` to resume detection. Existing explicitly configured URLs remain overrides. The update port is controlled by the 8080/tcp mapping in the Home Assistant app network settings. Updates and reports both use this port by default. For a separate reporting port, enable and map 8081/tcp in the same settings, and configure each component's `ports.reporting` to use its mapped host port. Both listeners serve the same endpoints. The advertised URL and `ports.update` must use an address and port reachable for updates. If automatic detection cannot identify one usable address or the 8080/tcp mapping is disabled, the dashboard reports an error and the previous publication remains available.
 
@@ -175,7 +175,7 @@ Choose sources whose terms permit your use. The app starts a refresh at startup 
 
 The LAN port serves `/manifest.json` and immutable `/blobs/<sha256>.bin` artifacts and accepts optional `POST /node-report` partition reports from nodes. It uses HTTP with signed publication manifests; reports and refresh requests are unauthenticated. Restrict it to an isolated trusted network with a firewall. Reports can be spoofed and must not authorize writes. Ingress is the administration interface; do not expose its internal port. Configure Supervisor backups to include app data. Source URLs must resolve to public addresses by default; private sources require explicit opt-in. Redirects are rejected. Downloads have a 32 MiB per-source limit and a 256 MiB aggregate limit, with up to 100 sources. Generation processes one source at a time, but large lists still require substantial memory. The compressed artifact must fit the node slot. Credentials in source URLs are not supported.
 
-The ESPHome reporting configuration is described in [the component documentation](components/DNShole/README.md). The dashboard compares the published artifact size against the smallest reported `DNShole*` data partition when a node has one or two matching partitions. Reports are held in memory, become stale after 15 minutes, and must be sent again after a generator restart. A size fit is advisory, not proof that an update is safe. The component updater checks the target slot and artifact integrity before activation. Two slots retain the previous list; with one slot, an interrupted or failed overwrite can leave filtering unavailable.
+The ESPHome reporting configuration is described in [the component documentation](components/dnshole/README.md). The dashboard compares the published artifact size against the smallest reported `dnshole*` data partition when a node has one or two matching partitions. Reports are held in memory, become stale after 15 minutes, and must be sent again after a generator restart. A size fit is advisory, not proof that an update is safe. The component updater checks the target slot and artifact integrity before activation. Two slots retain the previous list; with one slot, an interrupted or failed overwrite can leave filtering unavailable.
 
 The generator retains the previous manifest if a required source or build fails. Optional source failures are reported in the panel and omitted from that build. The panel shows the number of new domains contributed by each source in the latest attempt; overlaps and the source order affect those counts. The dashboard saves the time and source results of successful refreshes across restarts; publications made before this feature show no recorded time until the next successful refresh. It validates the saved artifact on startup and returns 503 for the manifest until one is available. The app retains the current artifact, the configured number of recent publications (default five), and blobs for at least seven days after they stop being current. A client holding an older manifest must fetch a fresh one. The dashboard shows the last 50 successful publications. Changes to the advertised address take effect on the next successful refresh; nodes must still be able to reach their configured generator endpoint.
 
@@ -188,7 +188,7 @@ The maximum artifact size is 14 MiB and the maximum list size is 1,835,008 domai
 The following is a reference for the component's user-facing keys. Add it to a complete ESPHome configuration such as the examples above; the values shown are examples. Each entity and each port setting is optional. Standard ESPHome entity options may also be used.
 
 ```yaml
-DNShole:
+dnshole:
   id: dns_filter
   host: 192.168.1.41  # Required: generator's reachable IPv4 address.
   publisher_public_key: !secret dnshole_publisher_public_key  # Required.

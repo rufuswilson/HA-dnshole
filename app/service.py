@@ -26,7 +26,7 @@ MIN_COUNT = 10000
 HISTORY_LIMIT = 50
 RETAIN_RECENT = 5
 BLOB_GRACE_SECONDS = 7 * 24 * 3600
-# Keep in sync with COMPONENT_VERSION in components/DNShole/DNShole.h.
+# Keep in sync with COMPONENT_VERSION in components/dnshole/dnshole.h.
 LATEST_COMPONENT_VERSION = "0.1.0"
 
 
@@ -463,7 +463,7 @@ class Generator:
         if list_storage is not None:
             if (not isinstance(list_storage, dict) or set(list_storage) != {"offset", "size"} or
                 any(type(list_storage[k]) is not int for k in ("offset", "size")) or
-                not any(p["type"] == 1 and p["name"].startswith("DNShole") and
+                not any(p["type"] == 1 and p["name"].startswith("dnshole") and
                         p["offset"] == list_storage["offset"] and 0 < list_storage["size"] <= p["size"]
                         for p in clean)):
                 raise ValueError("invalid list storage")
@@ -503,7 +503,7 @@ class Generator:
             node["can_refresh"] = bool(node.pop("refresh_endpoint"))
             update_supported = node.pop("update_supported")
             node["can_update"] = node["can_refresh"] and update_supported
-            slots = [p["size"] for p in node["partitions"] if p["name"].startswith("DNShole") and p["type"] == 1]
+            slots = [p["size"] for p in node["partitions"] if p["name"].startswith("dnshole") and p["type"] == 1]
             node["capacity"] = min(slots) if 1 <= len(slots) <= 2 else None
             comparable = size is not None and not node["stale"] and 1 <= len(slots) <= 2
             node["single_slot_fits"] = (size <= min(max(slots), blocklist_format.MAX_BLOB_SIZE) if comparable else None)

@@ -1,4 +1,4 @@
-#include "../components/DNShole/dns_tcp.h"
+#include "../components/dnshole/dns_tcp.h"
 #include <arpa/inet.h>
 #include <cassert>
 #include <cstring>

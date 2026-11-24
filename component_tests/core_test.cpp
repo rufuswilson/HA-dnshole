@@ -1,4 +1,4 @@
-#include "../components/DNShole/core.h"
+#include "../components/dnshole/core.h"
 #include <cassert>
 #include <cstring>
 #include <fstream>
