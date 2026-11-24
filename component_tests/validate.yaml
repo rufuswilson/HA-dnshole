@@ -1,0 +1,27 @@
+esphome:
+  name: esphole-test
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+  partitions:
+    - name: esphole
+      type: data
+      subtype: 0x40
+      size: 0x10000
+wifi:
+  ssid: test-network
+  password: test-password
+external_components:
+  - source:
+      type: local
+      path: ../components
+esp_hole:
+  upstream: 192.168.1.1
+  reporting:
+    host: 192.168.1.2
+    port: 8080
+    node: esphole-test
+  test_domains:
+    - ads.example.com
+    - tracking.example.net

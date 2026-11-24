@@ -1,0 +1,54 @@
+#pragma once
+#include "esphome/core/component.h"
+#include "core.h"
+#include "esp_partition.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lwip/sockets.h"
+
+namespace esphome { namespace esp_hole {
+class PartitionReader : public Reader {
+ public:
+  void set(const esp_partition_t *p) { partition_ = p; }
+  uint32_t capacity() const override { return partition_ ? partition_->size : 0; }
+  bool read(uint32_t offset, void *out, size_t n) override {
+    // Give the idle task time during validation of very large lists.
+    if (++reads_ == 1024) { reads_ = 0; vTaskDelay(1); }
+    return partition_ && offset <= partition_->size && n <= partition_->size - offset &&
+           esp_partition_read(partition_, offset, out, n) == ESP_OK;
+  }
+ private:
+  const esp_partition_t *partition_{nullptr};
+  uint16_t reads_{0};
+};
+class EspHole : public Component {
+ public:
+  void set_upstream(uint32_t ip) { upstream_ = ip; }
+  void set_port(uint16_t port) { port_ = port; }
+  void set_seed(const uint8_t *data, size_t size) { seed_ = data; seed_size_ = size; }
+  void set_reporting(uint32_t host, uint16_t port, const char *name);
+  void setup() override;
+  void dump_config() override;
+  float get_setup_priority() const override { return setup_priority::LATE; }
+ private:
+  static void task_entry(void *arg);
+  static void report_task_entry(void *arg);
+  void run();
+  void report_loop();
+  bool send_report();
+  bool seed_empty_partition(const esp_partition_t *partition);
+  PartitionReader reader_;
+  Store store_{reader_};
+  uint32_t upstream_{0};
+  uint16_t port_{53};
+  const uint8_t *seed_{nullptr};
+  size_t seed_size_{0};
+  uint32_t report_host_{0};
+  uint16_t report_port_{8080};
+  char report_name_[33]{};
+  // One query and one response, including a byte to detect oversize datagrams.
+  uint8_t query_[513]{};
+  uint8_t response_[513]{};
+  char domain_[254]{};
+};
+}}  // namespace esphome::esp_hole

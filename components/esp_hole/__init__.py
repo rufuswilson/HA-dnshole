@@ -1,0 +1,70 @@
+import ipaddress
+import re
+
+import esphome.codegen as cg
+import esphome.config_validation as cv
+from esphome.const import CONF_ID
+from .fixture import encode_seed
+
+CODEOWNERS = []
+DEPENDENCIES = ['esp32', 'network']
+MULTI_CONF = False
+
+ns = cg.esphome_ns.namespace('esp_hole')
+EspHole = ns.class_('EspHole', cg.Component)
+
+
+def upstream(value):
+    try:
+        address = ipaddress.IPv4Address(value)
+    except (ValueError, ipaddress.AddressValueError) as err:
+        raise cv.Invalid('upstream must be a literal IPv4 address') from err
+    if address.is_unspecified or address.is_multicast or address.is_loopback or address.is_reserved:
+        raise cv.Invalid('upstream must be a unicast IPv4 address')
+    return int(address)
+
+
+def validate_test_domains(value):
+    try:
+        encode_seed(value)
+    except ValueError as err:
+        raise cv.Invalid(str(err)) from err
+    return value
+
+
+def node_name(value):
+    value = cv.string_strict(value)
+    if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,31}', value):
+        raise cv.Invalid('node must be 1–32 lowercase letters, digits, hyphens or underscores')
+    return value
+
+
+CONFIG_SCHEMA = cv.All(
+    cv.Schema({
+        cv.GenerateID(): cv.declare_id(EspHole),
+        cv.Required('upstream'): upstream,
+        cv.Optional('port', default=53): cv.port,
+        cv.Optional('test_domains'): cv.All(cv.ensure_list(cv.string_strict), validate_test_domains),
+        cv.Optional('reporting'): cv.Schema({
+            cv.Required('host'): upstream,
+            cv.Required('node'): node_name,
+            cv.Optional('port', default=8080): cv.port,
+        }),
+        cv.GenerateID('seed_id'): cv.declare_id(cg.uint8),
+    }).extend(cv.COMPONENT_SCHEMA),
+    cv.only_on_esp32,
+)
+
+
+async def to_code(config):
+    var = cg.new_Pvariable(config[CONF_ID])
+    await cg.register_component(var, config)
+    cg.add(var.set_upstream(config['upstream']))
+    cg.add(var.set_port(config['port']))
+    if 'reporting' in config:
+        report = config['reporting']
+        cg.add(var.set_reporting(report['host'], report['port'], report['node']))
+    if 'test_domains' in config:
+        seed = encode_seed(config['test_domains'])
+        data = cg.progmem_array(config['seed_id'], list(seed))
+        cg.add(var.set_seed(data, len(seed)))
