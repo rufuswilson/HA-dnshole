@@ -3,6 +3,7 @@ import re
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
+from esphome.components import esp32
 from esphome.const import CONF_ID
 from .fixture import encode_seed
 
@@ -65,6 +66,14 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
+    # The updater is compiled even when update_url is omitted. Modern ESPHome
+    # excludes these built-in IDF components unless an integration requests them.
+    if hasattr(esp32, 'request_http_client'):
+        esp32.request_http_client()
+    elif hasattr(esp32, 'include_builtin_idf_component'):
+        esp32.include_builtin_idf_component('esp_http_client')
+    if hasattr(esp32, 'include_builtin_idf_component'):
+        esp32.include_builtin_idf_component('json')
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     for address in config['upstream']:
