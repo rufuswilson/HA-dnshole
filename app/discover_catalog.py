@@ -35,17 +35,6 @@ def discover(files, known):
     return dict(sorted(candidates.items())), sorted(review)
 
 
-def add_options(config, names):
-    for name in names:
-        if f"    {name}: false\n" not in config:
-            config = config.replace("  sources: []\n", f"    {name}: false\n  sources: []\n", 1)
-        if f"    {name}: bool\n" not in config:
-            config = config.replace("  sources:\n    - url: str\n", f"    {name}: bool\n  sources:\n    - url: str\n", 1)
-        if f"    {name}: false\n" not in config or f"    {name}: bool\n" not in config:
-            raise ValueError("could not update app configuration")
-    return config
-
-
 def main():
     headers = {"User-Agent": "ESP-Hole-catalog-discovery", "Accept": "application/vnd.github+json"}
     if os.environ.get("GH_TOKEN"):
@@ -68,12 +57,9 @@ def main():
     available = {item.get("name") for item in files}
     missing = sorted(name for name in known if name not in available)
     report = {"requires_review": review, "missing_existing_files": missing}
-    config_path = APP / "config.yaml"
-    config = add_options(config_path.read_text(encoding="utf-8"), updated)
     # Do not rewrite files until all discovery and validation succeeds.
     (APP / "discovered_hagezi.json").write_text(json.dumps(updated, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (APP / "catalog_review.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    config_path.write_text(config, encoding="utf-8")
     print(f"Found {len(candidates)} candidates; {len(review)} require classification; {len(missing)} known files are missing.")
 
 

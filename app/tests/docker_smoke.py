@@ -38,7 +38,10 @@ def main():
         (root / "fixture").mkdir()
         (root / "data").mkdir()
         (root / "fixture" / "hosts.txt").write_text("".join(f"0.0.0.0 d{i}.example.com\n" for i in range(10000)), encoding="utf-8")
-        config = {"advertised_url": "http://127.0.0.1:8080", "sources": [{"url": f"http://{source}:8000/hosts.txt", "required": True}], "allow_private_sources": True, "refresh_hours": 24, "allowlist": []}
+        config = {"advertised_url": "http://127.0.0.1:8080", "allow_private_sources": True, "refresh_hours": 24}
+        (root / "data" / "artifacts").mkdir()
+        settings = {"hagezi": {}, "sources": [{"url": f"http://{source}:8000/hosts.txt", "required": True}], "allowlist": []}
+        (root / "data" / "artifacts" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
         (root / "data" / "options.json").write_text(json.dumps(config), encoding="utf-8")
         try:
             docker("network", "create", name)

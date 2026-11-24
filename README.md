@@ -6,36 +6,17 @@ This is an initial Home Assistant blocklist generator for a planned ESP32-P4 ESP
 
 Publish this repository and add `https://github.com/rufuswilson/HA-esphole` as a Home Assistant App repository. Install **ESP-Hole Blocklist Generator**, configure it, and start it. Home Assistant OS and Supervisor are required. The source tree is built locally by Supervisor; no prebuilt image is provided.
 
-Set `advertised_url` to the HTTP origin reachable from each node, for example `http://192.168.1.2:8080`, and configure the node's generator host and port to match. Configure at least one required source using `sources`, for example:
+Set `advertised_url` in the Home Assistant app configuration to the HTTP origin reachable from each node, for example `http://192.168.1.2:8080`. Configure the node's generator host and port to match. The app configuration also controls the refresh interval and whether private-network source URLs are allowed.
 
-```yaml
-advertised_url: http://192.168.1.2:8080
-sources:
-  - url: https://example.org/hosts.txt
-    required: true
-allowlist: []
-refresh_hours: 24
-allow_private_sources: false
-```
+Open the ingress dashboard and expand **Lists & allowlist**. Select at least one HaGeZi preset or add a required custom source, then choose **Save and refresh**. Custom sources can be required or optional; allowlist domains are entered one per line. All presets start off. Settings are stored in app data and are included in app backups. Existing Home Assistant list settings are not imported.
 
-Alternatively, enable `hagezi` options in the Home Assistant app configuration. All presets are off by default; each enabled preset is a required source. Custom sources can be combined with them. For example:
-
-```yaml
-hagezi:
-  multi_list: "Pro"
-  threat_list: "Mini"
-  gambling_list: "off"
-```
-
-The full configuration form contains additional disabled options. HaGeZi's Multi, Threat Intelligence and Gambling controls each permit one variant or `off`. Home Assistant may show shorter lists as radio buttons. Pro Plus and Ultimate are progressively more restrictive. The Threat Intelligence Feed medium and mini presets can supplement a Multi tier. The full feed is not currently offered as a preset; its size needs evaluation against the new format limits. Content and service lists can intentionally block those services. Consult [HaGeZi](https://github.com/hagezi/dns-blocklists) for descriptions, changes, and terms; presets use its live published lists and are maintained with app releases.
+HaGeZi's Multi, Threat Intelligence and Gambling controls each permit one variant or `off`. Pro Plus and Ultimate are progressively more restrictive. Content and service lists can intentionally block those services. Consult [HaGeZi](https://github.com/hagezi/dns-blocklists) for descriptions, changes, and terms; presets use its live published lists and are maintained with app releases.
 
 HaGeZi states that its published lists are licensed under [GPL-3.0](https://github.com/hagezi/dns-blocklists/blob/main/LICENSE) and that a copy of the license must accompany redistribution. The app fetches the lists and creates a combined artifact; the obligations for sharing that artifact depend on the circumstances and need review. Other configured sources may have different terms. See [HaGeZi's licensing statement](https://github.com/hagezi/dns-blocklists/blob/main/README.md) and [PROVENANCE.md](PROVENANCE.md).
 
-Home Assistant's app form uses the displayed group choice as its stored value. Labels in `HAGEZI["display"]` therefore form part of the configuration contract and should not be changed without a migration.
+The repository's weekly catalog workflow checks HaGeZi for additions and missing files, then proposes changes in a pull request. New compatible-looking standalone lists are added disabled and require review; ambiguous group variants, exception lists, and oversized files are listed in `app/catalog_review.json` for manual classification. A maintainer reviews the proposal and bumps the app version and changelog. New choices reach the dashboard through an app update.
 
-The repository's weekly catalog workflow checks HaGeZi for additions and missing files, then proposes changes in a pull request. New compatible-looking standalone lists are added disabled and require review; ambiguous group variants, exception lists, and oversized files are listed in `app/catalog_review.json` for manual classification. Existing entries are never removed automatically. A maintainer reviews and merges the proposal, updates group membership if needed, and bumps the app version and changelog. New choices reach the Home Assistant form through an app update; they do not appear immediately at runtime. The repository must allow GitHub Actions to create pull requests for this workflow to open them.
-
-The URL above is illustrative; choose a source whose terms permit your use. The app starts a refresh at startup and at the configured interval; the ingress panel displays the current manifest and last error and offers a manual refresh. Sources can be hosts files, domain lists, or exact `||domain^` rules. Exceptions and more complex adblock rules are ignored. Allowlist entries remove exact domains from generation; because nodes match suffixes, an allowed subdomain is still blocked if its parent is present. Use an independent DNS resolver for Home Assistant so source fetching does not depend on the sinkhole.
+Choose sources whose terms permit your use. The app starts a refresh at startup and at the configured interval; the ingress panel displays the current manifest and last error and offers a manual refresh. Sources can be hosts files, domain lists, or exact `||domain^` rules. Exceptions and more complex adblock rules are ignored. Allowlist entries remove exact domains from generation; because nodes match suffixes, an allowed subdomain is still blocked if its parent is present. Use an independent DNS resolver for Home Assistant so source fetching does not depend on the sinkhole.
 
 The LAN port serves `/manifest.json` and immutable `/blobs/<sha256>.bin` artifacts and accepts optional `POST /node-report` partition reports from nodes. It is unauthenticated HTTP: restrict it to an isolated trusted network with a firewall. Reports can be spoofed and must not authorize writes. Ingress is the administration interface; do not expose its internal port. Configure Supervisor backups to include app data. Source URLs must resolve to public addresses by default; private sources require explicit opt-in. Redirects are rejected. Downloads have a 32 MiB per-source limit and a 256 MiB aggregate limit, with up to 100 sources. Generation processes one source at a time, but large lists still require substantial memory. The compressed artifact must fit the node slot. Credentials in source URLs are not supported.
 

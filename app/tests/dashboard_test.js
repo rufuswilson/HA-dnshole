@@ -10,12 +10,14 @@ class Element {
   replaceChildren() { this.children = []; }
   append(...children) { this.children.push(...children); }
   setAttribute(name, value) { this.attributes[name] = value; }
+  remove() {}
 }
 const elements = new Map();
 const document = {
   documentElement: {dataset: {}},
   getElementById(id) { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
   createElement() { return new Element(); },
+  createTextNode(text) { return {textContent: text}; },
 };
 const data = {manifest: null, refreshing: false, sources: [], nodes: []};
 const requests = [];
@@ -90,6 +92,22 @@ vm.runInNewContext(script, context);
   data.nodes[1].last_seen = '2026-01-01T00:02:00Z';
   await button.listeners.click();
   assert.equal(elements.get('device-refresh-status').textContent, 'old reported: the list is up to date.');
+  context.fetch = async (url, options = {}) => {
+    requests.push({url, options});
+    if (url.endsWith('/settings') && options.method !== 'POST') return {ok:true, json:async () => ({catalog:{groups:{multi:['pro']}, lists:{pro:'https://example.com', fake:'https://example.com/fake'}, display:{multi:'Multi',pro:'Pro',fake:'Fake'}}, settings:{hagezi:{multi:'Pro',fake:true},sources:[],allowlist:['example.com']}})};
+    return {ok:true, json:async () => url.endsWith('/settings') ? {saved:true} : data};
+  };
+  elements.get('settings-panel').open = true;
+  elements.get('settings-panel').listeners.toggle();
+  await new Promise(setImmediate);
+  assert.equal(elements.get('settings-groups').children.length, 1);
+  assert.equal(elements.get('settings-checks').children.length, 1);
+  assert.equal(elements.get('allowlist').value, 'example.com');
+  await elements.get('settings-form').listeners.submit({preventDefault(){}});
+  const saved = requests.findLast(request => request.url.endsWith('/settings') && request.options.method === 'POST');
+  assert.deepEqual(JSON.parse(saved.options.body), {hagezi:{multi:'Pro',fake:true},sources:[],allowlist:['example.com']});
+  assert.match(elements.get('settings-message').textContent, /Settings saved/);
+  context.fetch = async (url, options = {}) => { requests.push({url, options}); return {ok: !fail, json: async () => data}; };
   fail = true;
   await button.listeners.click();
   assert.equal(elements.get('device-refresh-status').textContent, 'Could not send device requests.');

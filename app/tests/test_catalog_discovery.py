@@ -20,14 +20,6 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(candidates, {"upstream_new_list": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/new-list-onlydomains.txt"})
         self.assertEqual(review, ["huge-onlydomains.txt", "new-allow-onlydomains.txt", "pro.new-onlydomains.txt"])
 
-    def test_update_preserves_existing_and_adds_disabled_options(self):
-        root = Path(__file__).resolve().parents[2]
-        config = (root / "app" / "config.yaml").read_text()
-        new = discover_catalog.add_options(config, ["upstream_new_list"])
-        self.assertIn("    upstream_new_list: false", new)
-        self.assertIn("    upstream_new_list: bool", new)
-        self.assertIn('    multi_list: "off"', new)
-        self.assertEqual(discover_catalog.add_options(new, ["upstream_new_list"]), new)
 
 
 if __name__ == "__main__":

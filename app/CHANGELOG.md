@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Move HaGeZi selections, custom sources, and the allowlist to the dashboard. Existing app list settings are not imported.
+
 ## 0.4.1
 
 - Fixed bug in IPV4 byte ordering

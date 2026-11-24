@@ -105,6 +105,46 @@ def configured_sources(config):
     return sources
 
 
+
+def validate_settings(settings):
+    if not isinstance(settings, dict) or set(settings) != {"hagezi", "sources", "allowlist"}:
+        raise ValueError("Invalid settings")
+    selected = settings["hagezi"]
+    definition = CATALOGS["hagezi"]
+    grouped = {item for choices in definition["groups"].values() for item in choices}
+    if not isinstance(selected, dict):
+        raise ValueError("Invalid HaGeZi selections")
+    for key, value in selected.items():
+        if key in definition["groups"]:
+            if not isinstance(value, str):
+                raise ValueError("Invalid HaGeZi selection")
+        elif key not in definition["lists"] or key in grouped or type(value) is not bool:
+            raise ValueError("Invalid HaGeZi selection")
+    sources, allowlist = settings["sources"], settings["allowlist"]
+    if not isinstance(sources, list) or len(sources) > 100:
+        raise ValueError("At most 100 custom sources are allowed")
+    for source in sources:
+        if not isinstance(source, dict) or set(source) != {"url", "required"} or type(source["required"]) is not bool or not isinstance(source["url"], str) or len(source["url"]) > 2048:
+            raise ValueError("Invalid custom source")
+        try:
+            parts = urlsplit(source["url"])
+            if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.fragment:
+                raise ValueError()
+            parts.port
+        except ValueError:
+            raise ValueError("Invalid custom source URL") from None
+    if not isinstance(allowlist, list) or len(allowlist) > 10000 or any(not isinstance(x, str) or not normalize(x) for x in allowlist):
+        raise ValueError("Invalid allowlist domain")
+    clean = {"hagezi": dict(selected), "sources": [dict(x) for x in sources], "allowlist": [normalize(x) for x in allowlist]}
+    expanded = configured_sources(clean)
+    if len(expanded) > 100 or not any(source["required"] for source in expanded):
+        raise ValueError("Select at least one required source, with at most 100 sources in total")
+    return clean
+
+
+def settings_digest(settings):
+    return hashlib.sha256(json.dumps(settings, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
 def fetch(url, allow_private):
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.fragment:
@@ -160,6 +200,14 @@ class Generator:
         self.config, self.directory = config, Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
+        self.settings = {"hagezi": config.get("hagezi", {}), "sources": config.get("sources", []), "allowlist": config.get("allowlist", [])}
+        self.published_settings_digest = None
+        try:
+            self.settings = validate_settings(json.loads((self.directory / "settings.json").read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError, RecursionError) as exc:
+            raise RuntimeError("Unable to load saved list settings") from exc
         self.error = ""
         self.source_status = []
         self.source_results = []
@@ -168,6 +216,21 @@ class Generator:
         self.nodes = {}
         self.nodes_lock = threading.Lock()
         self.restore()
+
+    def save_settings(self, settings, start_refresh=False):
+        clean = validate_settings(settings)
+        if not self.lock.acquire(blocking=False):
+            raise BlockingIOError("Wait for the current refresh to finish")
+        try:
+            atomic_write(self.directory / "settings.json", json.dumps(clean, ensure_ascii=False).encode("utf-8"))
+            self.settings = clean
+            if start_refresh:
+                threading.Thread(target=self.refresh, kwargs={"lock_held": True}, daemon=True).start()
+                return
+        except BaseException:
+            self.lock.release()
+            raise
+        self.lock.release()
 
     def record_node(self, report, peer=None):
         if not isinstance(report, dict) or not {"node", "partitions", "dns_port"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state", "dns_port"}:
@@ -321,6 +384,7 @@ class Generator:
                 saved = json.loads((self.directory / "dashboard.json").read_text(encoding="utf-8"))
                 if saved.get("sha256") == digest and isinstance(saved.get("last_success"), str):
                     self.last_success = saved["last_success"]
+                    self.published_settings_digest = saved.get("settings_digest")
                     if isinstance(saved.get("sources"), list):
                         self.source_results = saved["sources"]
             except (OSError, ValueError, TypeError, AttributeError):
@@ -328,15 +392,16 @@ class Generator:
         except (OSError, ValueError, KeyError, TypeError, struct.error):
             self.error = "No validated artifact available"
 
-    def refresh(self):
-        if not self.lock.acquire(blocking=False):
+    def refresh(self, lock_held=False):
+        if not lock_held and not self.lock.acquire(blocking=False):
             return False
         try:
-            sources = configured_sources(self.config)
+            settings = self.settings
+            sources = configured_sources(settings)
             if not sources or len(sources) > 100 or not any(s.get("required") for s in sources):
                 raise ValueError("configure at least one required source")
             domains, warnings, statuses, results = set(), [], [], []
-            allowed = {normalize(x) for x in self.config.get("allowlist", [])}
+            allowed = {normalize(x) for x in settings.get("allowlist", [])}
             total = 0
             for source in sources:
                 try:
@@ -378,8 +443,9 @@ class Generator:
             self.source_status = statuses
             self.source_results = results
             self.last_success = datetime.now(timezone.utc).isoformat()
+            self.published_settings_digest = settings_digest(settings)
             try:
-                atomic_write(self.directory / "dashboard.json", json.dumps({"sha256": digest, "last_success": self.last_success, "sources": results}).encode())
+                atomic_write(self.directory / "dashboard.json", json.dumps({"sha256": digest, "last_success": self.last_success, "sources": results, "settings_digest": self.published_settings_digest}).encode())
             except OSError:
                 self.error = "; ".join(filter(None, [self.error, "Could not save dashboard history"]))
             return True
@@ -392,6 +458,12 @@ class Generator:
 
 def handler(generator, admin=False):
     class Handler(BaseHTTPRequestHandler):
+        def handle(self):
+            try:
+                super().handle()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
+
         def log_message(self, *args):
             pass
 
@@ -406,8 +478,10 @@ def handler(generator, admin=False):
         def do_GET(self):
             if admin and self.path.split("?")[0].endswith("/health"):
                 return self.send(200, b"ok", "text/plain")
+            if admin and self.path.split("?")[0].endswith("/settings"):
+                return self.send(200, json.dumps({"settings": generator.settings, "catalog": CATALOGS["hagezi"]}).encode(), "application/json")
             if admin and self.path.split("?")[0].endswith("/status"):
-                status = {"manifest": generator.manifest, "error": generator.error, "refreshing": generator.lock.locked(), "last_success": generator.last_success, "sources": generator.source_results, "nodes": generator.node_status()}
+                status = {"manifest": generator.manifest, "error": generator.error, "refreshing": generator.lock.locked(), "last_success": generator.last_success, "sources": generator.source_results, "nodes": generator.node_status(), "settings_published": (generator.published_settings_digest == settings_digest(generator.settings)) if generator.published_settings_digest else None}
                 return self.send(200, json.dumps(status).encode(), "application/json")
             if admin:
                 return self.send(200, Path(__file__).with_name("dashboard.html").read_bytes(), "text/html; charset=utf-8")
@@ -422,6 +496,23 @@ def handler(generator, admin=False):
             return self.send(503 if self.path == "/manifest.json" else 404, b"Unavailable", "text/plain")
 
         def do_POST(self):
+            if admin and self.path.split("?")[0].endswith("/settings"):
+                try:
+                    raw_length = self.headers.get("Content-Length", "")
+                    if self.headers.get("Transfer-Encoding") is not None or not raw_length.isascii() or not raw_length.isdecimal() or not 1 <= int(raw_length) <= 262144:
+                        raise ValueError("Invalid request length")
+                    self.connection.settimeout(3)
+                    body = self.rfile.read(int(raw_length))
+                    if len(body) != int(raw_length):
+                        raise ValueError("Incomplete request")
+                    generator.save_settings(json.loads(body), start_refresh=True)
+                except BlockingIOError as exc:
+                    return self.send(409, json.dumps({"error": str(exc)}).encode(), "application/json")
+                except (ValueError, UnicodeError, RecursionError) as exc:
+                    return self.send(400, json.dumps({"error": str(exc)}).encode(), "application/json")
+                except OSError:
+                    return self.send(500, b'{"error":"Could not save settings"}', "application/json")
+                return self.send(200, b'{"saved":true}', "application/json")
             if not admin and self.path == "/node-report":
                 try:
                     if self.headers.get("Transfer-Encoding") is not None:
@@ -496,6 +587,7 @@ def handler(generator, admin=False):
 def main():
     with open(os.environ.get("OPTIONS_PATH", "/data/options.json"), encoding="utf-8") as f:
         config = json.load(f)
+    config = {key: config[key] for key in ("advertised_url", "allow_private_sources", "refresh_hours") if key in config}
     generator = Generator(config, os.environ.get("DATA_PATH", "/data/artifacts"))
     def scheduler():
         while True:

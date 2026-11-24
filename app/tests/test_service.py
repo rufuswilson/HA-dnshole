@@ -8,15 +8,92 @@ import threading
 import unittest
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import service
 from catalog import CATALOGS, HAGEZI
-import sync_display
 
 
 class ContractTests(unittest.TestCase):
+    def test_client_disconnect_during_response(self):
+        handler_class = service.handler(None)
+        for stage in ("headers", "body"):
+            for error in (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                with self.subTest(stage=stage, error=error):
+                    request = handler_class.__new__(handler_class)
+                    request.send_response = Mock()
+                    request.send_header = Mock()
+                    request.end_headers = Mock(side_effect=error if stage == "headers" else None)
+                    request.wfile = Mock()
+                    if stage == "body":
+                        request.wfile.write.side_effect = error
+                    with patch.object(service.BaseHTTPRequestHandler, "handle", lambda self: self.send(503, b"Unavailable", "text/plain")):
+                        request.handle()
+                    self.assertTrue(request.close_connection)
+
+        request = handler_class.__new__(handler_class)
+        with patch.object(service.BaseHTTPRequestHandler, "handle", side_effect=OSError("unexpected")):
+            with self.assertRaisesRegex(OSError, "unexpected"):
+                request.handle()
+
+    def test_settings_persistence_validation_and_failed_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({"advertised_url": "http://example.com"}, tmp)
+            settings = {"hagezi": {"multi_list": "Pro"}, "sources": [], "allowlist": ["Example.COM."]}
+            g.save_settings(settings)
+            self.assertEqual(g.settings["allowlist"], ["example.com"])
+            restored = service.Generator({"advertised_url": "http://example.com"}, tmp)
+            self.assertEqual(restored.settings, g.settings)
+            with self.assertRaises(ValueError):
+                g.save_settings({"hagezi": {"fake": "false"}, "sources": [], "allowlist": []})
+            with self.assertRaises(ValueError):
+                g.save_settings({"hagezi": {}, "sources": [{"url": "http://user:pass@example.com", "required": True}], "allowlist": []})
+            g.lock.acquire()
+            try:
+                with self.assertRaises(BlockingIOError):
+                    g.save_settings(settings)
+            finally:
+                g.lock.release()
+            g.manifest = {"version": "previous"}
+            with patch.object(service, "fetch", side_effect=OSError("unavailable")):
+                self.assertFalse(g.refresh())
+            self.assertEqual(g.manifest, {"version": "previous"})
+            self.assertEqual(service.Generator({}, tmp).settings, g.settings)
+
+    def test_settings_admin_only_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            admin = service.ThreadingHTTPServer(("127.0.0.1", 0), service.handler(g, True))
+            public = service.ThreadingHTTPServer(("127.0.0.1", 0), service.handler(g))
+            threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in (admin, public)]
+            for thread in threads:
+                thread.start()
+            try:
+                admin_url = f"http://127.0.0.1:{admin.server_port}/ingress/settings"
+                with urlopen(admin_url) as response:
+                    self.assertIn("multi_list", json.load(response)["catalog"]["groups"])
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(f"http://127.0.0.1:{public.server_port}/settings")
+                self.assertEqual(error.exception.code, 404)
+                invalid = Request(admin_url, data=json.dumps({"hagezi": {}, "sources": [], "allowlist": []}).encode(), method="POST")
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(invalid)
+                self.assertEqual(error.exception.code, 400)
+                self.assertFalse((Path(tmp) / "settings.json").exists())
+                valid = Request(admin_url, data=json.dumps({"hagezi": {"fake": True}, "sources": [], "allowlist": []}).encode(), method="POST")
+                with patch.object(service, "fetch", side_effect=OSError("unavailable")):
+                    with urlopen(valid) as response:
+                        self.assertTrue(json.load(response)["saved"])
+                    with g.lock:
+                        pass
+                self.assertTrue((Path(tmp) / "settings.json").exists())
+            finally:
+                for server in (admin, public):
+                    server.shutdown(); server.server_close()
+                for thread in threads:
+                    thread.join()
+
     def test_domain_query_and_admin_endpoint(self):
         with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as dns:
             dns.bind(("127.0.0.1", 0))
@@ -243,30 +320,10 @@ class ContractTests(unittest.TestCase):
             self.assertIn("hagezi: Threat Intelligence: Mini", g.error)
             self.assertEqual(g.manifest, original)
 
-    def test_catalog_and_supervisor_schema_match(self):
-        # Check every selectable option is declared in both options and schema.
-        config = (Path(__file__).resolve().parents[1] / "config.yaml").read_text()
-        for provider, definition in CATALOGS.items():
-            entries = definition["lists"]
-            grouped = {entry for choices in definition["groups"].values() for entry in choices}
-            self.assertEqual(set(entries) | set(definition["groups"]), set(definition["display"]))
-            self.assertTrue(grouped <= set(entries))
-            self.assertEqual(config.count("  " + provider + ":"), 2)
-            for name in entries:
-                if name in grouped:
-                    continue
-                self.assertIn("    " + name + ": false", config)
-                self.assertIn("    " + name + ": bool", config)
-        for group, choices in HAGEZI["groups"].items():
-            self.assertIn('    ' + group + ': "off"', config)
-            self.assertIn('    ' + group + ': "list(off|' + '|'.join(HAGEZI["display"][choice] for choice in choices) + ')"', config)
-            translations = (Path(__file__).resolve().parents[1] / "translations" / "en.yaml").read_text()
-            self.assertEqual(translations, sync_display.build_translations(HAGEZI))
-        self.assertEqual(config, sync_display.update_schema(config, HAGEZI))
-        for label in ("Advertised URL", "Custom sources", "Source URL", "Required source", "Allowlist", "Refresh interval (hours)", "Allow private network sources"):
-            self.assertIn("name: " + label, translations)
-        self.assertIn("HaGeZi lists are GPL-3.0", translations)
-        self.assertIn("https://github.com/hagezi/dns-blocklists", translations)
+    def test_catalog_dashboard_options(self):
+        for definition in CATALOGS.values():
+            self.assertEqual(set(definition["lists"]) | set(definition["groups"]), set(definition["display"]))
+            self.assertTrue({item for choices in definition["groups"].values() for item in choices} <= set(definition["lists"]))
 
     def test_hagezi_dropdown_choices(self):
         self.assertEqual(service.configured_sources({"hagezi": {"multi_list": "off", "threat_list": "off", "gambling_list": "off"}}), [])

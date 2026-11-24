@@ -17,18 +17,17 @@ jobs:
       - run: python app/discover_catalog.py
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: python app/sync_display.py
       - run: python -m unittest discover -s app/tests -v
       - name: Prepare review branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if git diff --quiet -- app/discovered_hagezi.json app/catalog_review.json app/config.yaml app/translations/en.yaml; then exit 0; fi
+          if git diff --quiet -- app/discovered_hagezi.json app/catalog_review.json; then exit 0; fi
           if [ "$(gh pr list --search 'in:title "Review HaGeZi catalog changes"' --state open --json number --jq length)" != "0" ]; then exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "automation/hagezi-catalog-${GITHUB_RUN_ID}"
-          git add app/discovered_hagezi.json app/catalog_review.json app/config.yaml app/translations/en.yaml
+          git add app/discovered_hagezi.json app/catalog_review.json
           git commit -m "Propose HaGeZi catalog updates"
           git push origin HEAD
           gh pr create --title "Review HaGeZi catalog changes" --body "Review new disabled lists, URLs, sizes, classifications and missing files. Update groups as needed and bump the app version and changelog before merging."

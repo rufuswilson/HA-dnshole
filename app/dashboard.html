@@ -73,6 +73,17 @@
     .test-form label { display:grid; gap:5px; flex:1 1 200px; font-weight:650; font-size:13px; }
     .test-form input, .test-form select { width:100%; height:44px; border:1px solid var(--line); border-radius:10px; padding:8px 12px; background:var(--surface); color:var(--text); font:inherit; }
     .test-result { flex-basis:100%; margin:0; overflow-wrap:anywhere; }
+    .settings-form { display:grid; gap:16px; padding:0 0 20px; }
+    .settings-form h3 { margin:10px 0 0; font-size:15px; }
+    .settings-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; }
+    .settings-grid label, .settings-form > label { display:grid; gap:6px; font-size:13px; font-weight:650; }
+    .settings-form select, .settings-form input[type=url], .settings-form textarea { width:100%; border:1px solid var(--line); border-radius:10px; padding:10px; background:var(--surface); color:var(--text); font:inherit; }
+    .checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
+    .checks label { display:flex; gap:8px; align-items:baseline; font-size:13px; }
+    .custom-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    .custom-row input[type=url] { flex:1 1 240px; }
+    .settings-form textarea { min-height:100px; resize:vertical; }
+    .settings-form .refresh { justify-self:start; }
     h2 { font-size:17px; letter-spacing:-.02em; margin:0; }
     .caption { color:var(--muted); font-size:12px; }
     .source-list { list-style:none; margin:0; padding:0; }
@@ -129,6 +140,16 @@
     </form>
     <p class="footer">Sends an A query to the selected device. NXDOMAIN can also come from upstream, so it does not by itself prove the domain is blocked.</p>
   </section>
+  <details class="card" id="settings-panel"><summary>Lists &amp; allowlist</summary>
+    <form class="settings-form" id="settings-form">
+      <p class="caption">Select sources for the next build. Required sources must succeed; optional sources may be omitted.</p>
+      <h3>HaGeZi presets</h3><div class="settings-grid" id="settings-groups"></div><div class="checks" id="settings-checks"></div>
+      <h3>Custom sources</h3><div id="custom-sources"></div><button class="theme" type="button" id="add-source">Add source</button>
+      <label>Allowlist, one domain per line<textarea id="allowlist" placeholder="example.com"></textarea></label>
+      <p class="caption">Allowlist entries remove exact domains. A blocked parent can still block an allowed subdomain.</p>
+      <button class="refresh" type="submit" id="save-settings">Save and refresh</button><p class="caption" id="settings-message" role="status" aria-live="polite"></p>
+    </form>
+  </details>
   <section>
     <div class="section-heading"><h2>Sources</h2></div>
     <div class="card"><ul class="source-list" id="sources"></ul><p class="empty" id="sources-empty">No source results yet.</p></div>
@@ -184,7 +205,8 @@
     let state = 'ready', title = 'List ready', description = 'A validated blocklist is available to your nodes.', icon = '\u2713';
     if (running) { state = 'loading'; title = 'Refreshing blocklist'; description = m ? 'The current list remains available while the new one is built.' : 'Fetching sources and building your first list.'; icon = '\u21bb'; }
     else if (data.error) { state = m ? 'warning' : 'error'; title = m ? 'Attention needed' : 'No list available'; description = data.error + (m ? ' The last published list remains available.' : ''); icon = '!'; }
-    else if (!m) { state = 'warning'; title = 'No list published'; description = 'Select a source in the app configuration and refresh to get started.'; icon = 'i'; }
+    else if (!m) { state = 'warning'; title = 'No list published'; description = 'Select a source in Lists & allowlist and refresh to get started.'; icon = 'i'; }
+    if (m && data.settings_published === false) description += ' Saved list settings have not yet been published.';
     $('status-card').dataset.state = state; $('status-title').textContent = title; $('status-description').textContent = description; $('status-icon').textContent = icon;
     $('count').textContent = m ? Number(m.count).toLocaleString() : '\u2014';
     $('size').textContent = m ? (m.size / 1048576).toFixed(2) + ' MiB' : '\u2014';
@@ -300,6 +322,56 @@
     } catch (_) { status.textContent = 'Could not send device requests.'; }
     finally { button.disabled = false; }
   }
+  let settingsLoaded = false;
+  const groupControls = {}, checkControls = {};
+  function addSource(source = {url:'', required:true}) {
+    const row = document.createElement('div'); row.className = 'custom-row';
+    const url = document.createElement('input'); url.type = 'url'; url.required = true; url.placeholder = 'https://example.com/list.txt'; url.value = source.url; url.setAttribute('aria-label', 'Source URL');
+    const label = document.createElement('label'), required = document.createElement('input'); required.type = 'checkbox'; required.checked = source.required;
+    label.append(required, document.createTextNode(' Required'));
+    const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'theme'; remove.textContent = 'Remove'; remove.addEventListener('click', () => row.remove());
+    row.append(url, label, remove); row.sourceControls = {url, required}; $('custom-sources').append(row);
+  }
+  async function loadSettings() {
+    try {
+      const response = await fetch(endpoint('settings'), {cache:'no-store'});
+      if (!response.ok) throw new Error('Could not load list settings.');
+      const data = await response.json(), catalog = data.catalog, selected = data.settings.hagezi;
+      const grouped = new Set(Object.values(catalog.groups).flat());
+      for (const [group, choices] of Object.entries(catalog.groups)) {
+        const label = document.createElement('label'), select = document.createElement('select'); label.textContent = catalog.display[group];
+        for (const value of ['off', ...choices.map(id => catalog.display[id])]) { const option = document.createElement('option'); option.value = value; option.textContent = value === 'off' ? 'Off' : value; select.append(option); }
+        select.value = selected[group] || 'off'; groupControls[group] = select; label.append(select); $('settings-groups').append(label);
+      }
+      for (const id of Object.keys(catalog.lists)) {
+        if (grouped.has(id)) continue;
+        const label = document.createElement('label'), input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!selected[id];
+        checkControls[id] = input; label.append(input, document.createTextNode(catalog.display[id])); $('settings-checks').append(label);
+      }
+      for (const source of data.settings.sources) addSource(source);
+      $('allowlist').value = data.settings.allowlist.join('\n'); settingsLoaded = true;
+      $('settings-message').textContent = '';
+    } catch (error) { $('settings-message').textContent = error.message || 'Could not load list settings.'; }
+  }
+  $('settings-panel').addEventListener('toggle', () => { if ($('settings-panel').open && !settingsLoaded) loadSettings(); });
+  $('add-source').addEventListener('click', () => addSource());
+  $('settings-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!settingsLoaded) { $('settings-message').textContent = 'List settings have not loaded.'; return; }
+    const hagezi = {};
+    for (const [id, input] of Object.entries(groupControls)) hagezi[id] = input.value;
+    for (const [id, input] of Object.entries(checkControls)) hagezi[id] = input.checked;
+    const sources = Array.from($('custom-sources').children, row => ({url:row.sourceControls.url.value.trim(), required:row.sourceControls.required.checked}));
+    const allowlist = $('allowlist').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    const button = $('save-settings'); button.disabled = true; $('settings-message').textContent = 'Saving settings...';
+    try {
+      const response = await fetch(endpoint('settings'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({hagezi, sources, allowlist})});
+      const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Could not save settings.');
+      $('settings-message').textContent = 'Settings saved. Refresh started; the current list remains available until the build succeeds.';
+      await poll();
+    } catch (error) { $('settings-message').textContent = error.message || 'Could not save settings.'; }
+    finally { button.disabled = false; }
+  });
   $('refresh-devices').addEventListener('click', () => requestDevices('refresh-devices', 'refresh-devices', 'a report'));
   $('test-form').addEventListener('submit', async event => {
     event.preventDefault();

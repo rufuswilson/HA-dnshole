@@ -1,5 +1,5 @@
 name: ESP-Hole Blocklist Generator
-version: "0.4.1"
+version: "0.5.0"
 slug: esp_hole_generator
 description: Generate domain blocklists for ESP-Hole nodes
 arch:
@@ -18,72 +18,9 @@ ports_description:
   8080/tcp: Unauthenticated blocklist distribution (trusted LAN only)
 options:
   advertised_url: "http://192.168.1.2:8080"
-  hagezi:
-    multi_list: "off"
-    threat_list: "off"
-    gambling_list: "off"
-    fake: false
-    popup_ads: false
-    dynamic_dns: false
-    badware_hoster: false
-    doh: false
-    doh_vpn_proxy: false
-    no_safesearch: false
-    url_shortener: false
-    anti_piracy: false
-    social: false
-    adult: false
-    native_amazon: false
-    native_apple: false
-    native_huawei: false
-    native_lg: false
-    native_oppo_realme: false
-    native_roku: false
-    native_samsung: false
-    native_tiktok: false
-    native_tiktok_extended: false
-    native_vivo: false
-    native_windows_office: false
-    native_xiaomi: false
-    upstream_blocklist_referral: false
-  sources: []
-  allowlist: []
   refresh_hours: 24
   allow_private_sources: false
 schema:
   advertised_url: str
-  hagezi:
-    multi_list: "list(off|Light|Normal|Pro|Pro Mini|Pro++|Pro++ Mini|Ultimate|Ultimate Mini)"
-    threat_list: "list(off|Medium|Mini)"
-    gambling_list: "list(off|Full|Medium|Mini)"
-    fake: bool
-    popup_ads: bool
-    dynamic_dns: bool
-    badware_hoster: bool
-    doh: bool
-    doh_vpn_proxy: bool
-    no_safesearch: bool
-    url_shortener: bool
-    anti_piracy: bool
-    social: bool
-    adult: bool
-    native_amazon: bool
-    native_apple: bool
-    native_huawei: bool
-    native_lg: bool
-    native_oppo_realme: bool
-    native_roku: bool
-    native_samsung: bool
-    native_tiktok: bool
-    native_tiktok_extended: bool
-    native_vivo: bool
-    native_windows_office: bool
-    native_xiaomi: bool
-    upstream_blocklist_referral: bool
-  sources:
-    - url: str
-      required: bool
-  allowlist:
-    - str
   refresh_hours: int(1,168)
   allow_private_sources: bool
