@@ -6,9 +6,9 @@
   <meta name="color-scheme" content="light dark">
   <title>ESP-Hole blocklist</title>
   <style>
-    :root { color-scheme: light dark; --bg:#f3f6f8; --surface:#fff; --text:#172a35; --muted:#647784; --line:#e3ebee; --accent:#16846e; --accent-soft:#e5f5f0; --good:#147a61; --warn:#a26412; --bad:#b34343; --shadow:0 10px 30px rgba(30,62,70,.05); }
-    @media (prefers-color-scheme:dark) { :root:not([data-theme]) { --bg:#111b20; --surface:#19272d; --text:#eaf2f1; --muted:#a1b2b6; --line:#304148; --accent:#5dd1af; --accent-soft:#193e35; --good:#72d9b2; --warn:#f2c37b; --bad:#f09c99; --shadow:0 10px 30px rgba(0,0,0,.13); } }
-    :root[data-theme="dark"] { color-scheme:dark; --bg:#111b20; --surface:#19272d; --text:#eaf2f1; --muted:#a1b2b6; --line:#304148; --accent:#5dd1af; --accent-soft:#193e35; --good:#72d9b2; --warn:#f2c37b; --bad:#f09c99; --shadow:0 10px 30px rgba(0,0,0,.13); }
+    :root { color-scheme: light dark; --bg:#f3f6f8; --surface:#fff; --text:#172a35; --muted:#647784; --line:#e3ebee; --accent:#16846e; --accent-soft:#e5f5f0; --good:#147a61; --warn:#a26412; --bad:#b34343; --unknown:#176cae; --shadow:0 10px 30px rgba(30,62,70,.05); }
+    @media (prefers-color-scheme:dark) { :root:not([data-theme]) { --bg:#111b20; --surface:#19272d; --text:#eaf2f1; --muted:#a1b2b6; --line:#304148; --accent:#5dd1af; --accent-soft:#193e35; --good:#72d9b2; --warn:#f2c37b; --bad:#f09c99; --unknown:#89c4f2; --shadow:0 10px 30px rgba(0,0,0,.13); } }
+    :root[data-theme="dark"] { color-scheme:dark; --bg:#111b20; --surface:#19272d; --text:#eaf2f1; --muted:#a1b2b6; --line:#304148; --accent:#5dd1af; --accent-soft:#193e35; --good:#72d9b2; --warn:#f2c37b; --bad:#f09c99; --unknown:#89c4f2; --shadow:0 10px 30px rgba(0,0,0,.13); }
     :root[data-theme="light"] { color-scheme:light; }
     * { box-sizing:border-box; }
     body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
@@ -55,6 +55,13 @@
     .source[data-state="omitted"] .source-dot { background:var(--warn); }
     .source-name { font-weight:650; overflow-wrap:anywhere; }
     .source-detail { margin-left:auto; color:var(--muted); font-size:13px; text-align:right; overflow-wrap:anywhere; }
+    .fit-status { display:inline-flex; align-items:center; gap:5px; font-weight:650; }
+    .fit-status[data-state="fit"] { color:var(--good); }
+    .fit-status[data-state="warning"] { color:var(--warn); }
+    .fit-status[data-state="too-large"] { color:var(--bad); }
+    .fit-status[data-state="unknown"] { color:var(--unknown); }
+    .fit-icon { font-size:16px; line-height:1; }
+    .firmware-detail { margin-top:4px; }
     .empty { color:var(--muted); padding:24px 20px; margin:0; }
     details { margin-top:22px; padding:0 20px; }
     summary { padding:17px 0; cursor:pointer; font-weight:700; }
@@ -81,13 +88,13 @@
     <button class="refresh" id="refresh" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 12-2L20 12M4 12l2.5 5a7 7 0 0 0 12-2"/></svg><span id="refresh-label">Refresh now</span></button>
   </section>
   <section class="card status" id="status-card" aria-live="polite" data-state="initial">
-    <div class="status-icon" aria-hidden="true"><span id="status-icon">·</span></div>
-    <div><p class="status-title" id="status-title">Loading status</p><p class="status-description" id="status-description">Checking the latest publication…</p></div>
+    <div class="status-icon" aria-hidden="true"><span id="status-icon">&#183;</span></div>
+    <div><p class="status-title" id="status-title">Loading status</p><p class="status-description" id="status-description">Checking the latest publication&#8230;</p></div>
   </section>
   <section class="card stats" aria-label="Publication summary">
-    <div class="metric"><p class="metric-label">Domains in list</p><div class="metric-value" id="count">—</div></div>
-    <div class="metric"><p class="metric-label">Binary size</p><div class="metric-value" id="size">—</div></div>
-    <div class="metric"><p class="metric-label">Last successful refresh</p><div class="metric-value time" id="updated">—</div></div>
+    <div class="metric"><p class="metric-label">Domains in list</p><div class="metric-value" id="count">&#8212;</div></div>
+    <div class="metric"><p class="metric-label">Binary size</p><div class="metric-value" id="size">&#8212;</div></div>
+    <div class="metric"><p class="metric-label">Last successful refresh</p><div class="metric-value time" id="updated">&#8212;</div></div>
   </section>
   <section>
     <div class="section-heading"><h2>Devices</h2><span class="caption">Capacity for the current artifact</span></div>
@@ -98,9 +105,9 @@
     <div class="section-heading"><h2>Sources</h2><span class="caption">New domains contributed to the last build</span></div>
     <div class="card"><ul class="source-list" id="sources"></ul><p class="empty" id="sources-empty">No source results yet.</p></div>
     <p class="footer">Sources can overlap, so contribution counts depend on their order.</p>
-    <p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> · <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p>
+    <p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> &#183; <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p>
   </section>
-  <details class="card"><summary>Publication details</summary><dl><dt>Version</dt><dd id="version">—</dd><dt>SHA-256</dt><dd id="digest">—</dd><dt>Binary URL</dt><dd id="url">—</dd></dl></details>
+  <details class="card"><summary>Publication details</summary><dl><dt>Version</dt><dd id="version">&#8212;</dd><dt>SHA-256</dt><dd id="digest">&#8212;</dd><dt>Binary URL</dt><dd id="url">&#8212;</dd></dl></details>
 </main>
 <script>
 (() => {
@@ -116,20 +123,27 @@
   function applyTheme() { if (choice === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = choice; theme.textContent = 'Theme: ' + choice[0].toUpperCase() + choice.slice(1); try { localStorage.setItem('esphole-theme', choice); } catch (_) {} }
   theme.addEventListener('click', () => { choice = {auto:'light',light:'dark',dark:'auto'}[choice]; applyTheme(); });
   applyTheme();
-  function updateButton() { $('refresh').disabled = running || sending; $('refresh-label').textContent = running || sending ? 'Refreshing…' : 'Refresh now'; }
+  function updateButton() { $('refresh').disabled = running || sending; $('refresh-label').textContent = running || sending ? 'Refreshing\u2026' : 'Refresh now'; }
+  function makeFitStatus(state, text) {
+    const status = document.createElement('span'); status.className = 'fit-status'; status.dataset.state = state;
+    const icon = document.createElement('span'); icon.className = 'fit-icon'; icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = state === 'fit' ? '\u2713' : state === 'too-large' ? '\u2715' : state === 'warning' ? '\u26a0' : '?';
+    const label = document.createElement('span'); label.textContent = text;
+    status.append(icon, label); return status;
+  }
   function render(data) {
     const m = data.manifest;
     running = !!data.refreshing;
-    let state = 'ready', title = 'List ready', description = 'A validated blocklist is available to your nodes.', icon = '✓';
-    if (running) { state = 'loading'; title = 'Refreshing blocklist'; description = m ? 'The current list remains available while the new one is built.' : 'Fetching sources and building your first list.'; icon = '↻'; }
+    let state = 'ready', title = 'List ready', description = 'A validated blocklist is available to your nodes.', icon = '\u2713';
+    if (running) { state = 'loading'; title = 'Refreshing blocklist'; description = m ? 'The current list remains available while the new one is built.' : 'Fetching sources and building your first list.'; icon = '\u21bb'; }
     else if (data.error) { state = m ? 'warning' : 'error'; title = m ? 'Attention needed' : 'No list available'; description = data.error + (m ? ' The last published list remains available.' : ''); icon = '!'; }
     else if (!m) { state = 'warning'; title = 'No list published'; description = 'Select a source in the app configuration and refresh to get started.'; icon = 'i'; }
     $('status-card').dataset.state = state; $('status-title').textContent = title; $('status-description').textContent = description; $('status-icon').textContent = icon;
-    $('count').textContent = m ? Number(m.count).toLocaleString() : '—';
-    $('size').textContent = m ? (m.size / 1048576).toFixed(2) + ' MiB' : '—';
+    $('count').textContent = m ? Number(m.count).toLocaleString() : '\u2014';
+    $('size').textContent = m ? (m.size / 1048576).toFixed(2) + ' MiB' : '\u2014';
     const date = data.last_success ? new Date(data.last_success) : null;
     $('updated').textContent = date && !Number.isNaN(date.getTime()) ? date.toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'}) : 'Not recorded';
-    $('version').textContent = m ? m.version : '—'; $('digest').textContent = m ? m.sha256 : '—'; $('url').textContent = m ? m.url : '—';
+    $('version').textContent = m ? m.version : '\u2014'; $('digest').textContent = m ? m.sha256 : '\u2014'; $('url').textContent = m ? m.url : '\u2014';
     const nodes = Array.isArray(data.nodes) ? data.nodes : [];
     const nodeList = $('nodes');
     const expanded = new Set(Array.from(nodeList.querySelectorAll('details[open]'), item => item.dataset.node));
@@ -150,10 +164,27 @@
         }
         details.append(summary, entries); name.append(details);
       }
-      const detail = document.createElement('span'); detail.className = 'source-detail';
-      const capacity = node.capacity == null ? 'No blocklist partition reported' : (node.capacity / 1024).toLocaleString(undefined, {maximumFractionDigits: 1}) + ' KiB capacity';
-      const fit = node.stale ? 'stale report' : !m ? 'no artifact' : node.fits === true ? 'current artifact fits' : node.fits === false ? 'current artifact too large' : 'fit unknown';
-      detail.textContent = capacity + ' · ' + fit + ' · last seen ' + new Date(node.last_seen).toLocaleString();
+      const detail = document.createElement('div'); detail.className = 'source-detail';
+      const capacity = node.capacity == null ? 'No blocklist partition reported' : (Number(node.capacity) / 1048576).toFixed(2) + ' MiB capacity';
+      const usableCapacity = node.capacity == null ? 0 : Math.min(Number(node.capacity), 14 * 1048576);
+      const nearlyFull = node.fits === true && usableCapacity > 0 && (usableCapacity - Number(m && m.size)) / usableCapacity < 0.1;
+      const fit = node.stale ? 'stale report' : !m ? 'no artifact' : node.fits === true ? (nearlyFull ? 'fits, less than 10% free' : 'current artifact fits') : node.fits === false ? 'current artifact too large' : 'fit unknown';
+      const fitState = node.stale || !m || node.fits == null ? 'unknown' : nearlyFull ? 'warning' : node.fits === true ? 'fit' : 'too-large';
+      const capacityText = document.createElement('span'); capacityText.textContent = 'Blocklist: ' + capacity + ' \u00b7 ';
+      if (node.capacity != null) capacityText.title = Number(node.capacity).toLocaleString() + ' bytes';
+      detail.append(capacityText, makeFitStatus(fitState, fit));
+      const firmwareLine = document.createElement('div'); firmwareLine.className = 'firmware-detail';
+      const firmware = node.firmware;
+      const firmwareKnown = !node.stale && firmware && firmware.fits != null && Number(firmware.capacity) > 0;
+      const firmwareNear = firmwareKnown && firmware.fits && (Number(firmware.capacity) - Number(firmware.size)) / Number(firmware.capacity) < 0.1;
+      const firmwareState = !firmwareKnown ? 'unknown' : !firmware.fits ? 'too-large' : firmwareNear ? 'warning' : 'fit';
+      const firmwareText = !firmwareKnown ? (node.stale ? 'stale report' : 'size unknown') : !firmware.fits ? 'image too large' : firmwareNear ? 'less than 10% free' : 'image fits';
+      const firmwareSize = firmware ? (Number(firmware.size) / 1048576).toFixed(2) + ' / ' + (Number(firmware.capacity) / 1048576).toFixed(2) + ' MiB' : 'size unavailable';
+      const firmwareLabel = document.createElement('span'); firmwareLabel.textContent = 'Running firmware: ' + firmwareSize + ' \u00b7 ';
+      if (firmware) firmwareLabel.title = Number(firmware.size).toLocaleString() + ' / ' + Number(firmware.capacity).toLocaleString() + ' bytes in ' + firmware.partition;
+      firmwareLine.append(firmwareLabel, makeFitStatus(firmwareState, firmwareText));
+      const lastSeen = document.createElement('div'); lastSeen.textContent = 'Last seen ' + new Date(node.last_seen).toLocaleString();
+      detail.append(firmwareLine, lastSeen);
       row.append(name, detail); nodeList.append(row);
     }
     const list = $('sources'); list.replaceChildren();

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+- Show blocklist and running firmware fit with colored status icons, warn when less than 10% capacity remains, mark unknown status in blue, and display sizes in MiB.
+
 ## 0.3.4
 
 - Show reported device partition capacity and whether the current artifact fits. Reports are advisory and expire after 15 minutes.

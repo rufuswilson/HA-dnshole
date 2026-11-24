@@ -66,6 +66,21 @@ class ContractTests(unittest.TestCase):
             finally:
                 server.shutdown(); server.server_close(); thread.join()
 
+    def test_running_firmware_capacity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            parts = [{"name": "app0", "type": 0, "subtype": 16, "offset": 65536, "size": 1000},
+                     {"name": "esphole", "type": 1, "subtype": 64, "offset": 69632, "size": 2000}]
+            g.record_node({"node": "legacy", "partitions": parts})
+            self.assertIsNone(g.node_status()[0]["firmware"])
+            g.record_node({"node": "new", "partitions": parts, "firmware": {"partition": "app0", "size": 920}})
+            node = {n["node"]: n for n in g.node_status()}["new"]
+            self.assertEqual(node["firmware"], {"partition": "app0", "size": 920, "capacity": 1000, "fits": True})
+            g.nodes["new"]["received"] -= 901
+            self.assertIsNone({n["node"]: n for n in g.node_status()}["new"]["firmware"]["fits"])
+            with self.assertRaises(ValueError):
+                g.record_node({"node": "bad", "partitions": parts, "firmware": {"partition": "esphole", "size": 1}})
+
     def test_catalog_sources_are_selected_and_old_config_is_preserved(self):
         config = {"hagezi": {"multi_list": "Pro"},
                   "sources": [{"url": "https://example.com/custom", "required": False}]}
