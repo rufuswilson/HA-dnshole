@@ -1,12 +1,12 @@
 esphome:
-  name: dnshole-test
+  name: DNShole-test
   name_add_mac_suffix: true
 esp32:
   board: esp32-c3-devkitm-1
   framework:
     type: esp-idf
   partitions:
-    - name: dnshole
+    - name: DNShole
       type: data
       subtype: 0x40
       size: 0x10000
@@ -22,7 +22,7 @@ external_components:
   - source:
       type: local
       path: ../components
-dnshole:
+DNShole:
   entities:
     status_dns:
       name: DNS UDP Listener Running

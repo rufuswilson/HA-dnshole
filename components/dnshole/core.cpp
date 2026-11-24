@@ -1,7 +1,7 @@
 #include "core.h"
 #include <string.h>
 
-namespace esphome { namespace dnshole {
+namespace esphome { namespace DNShole {
 bool Store::read32(uint32_t offset, uint32_t &out) {
   uint8_t b[4];
   if (!reader_.read(offset, b, sizeof(b))) return false;
@@ -170,4 +170,4 @@ bool matches_response(const uint8_t *r, size_t n, const uint8_t *request, const 
       (r[2] & 0xf8) == 0x80 && r[4] == 0 && r[5] == 1 &&
       !memcmp(r + 12, request + 12, q.question_end - 12);
 }
-}}  // namespace esphome::dnshole
+}}  // namespace esphome::DNShole

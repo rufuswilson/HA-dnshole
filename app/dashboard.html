@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>DNSHole blocklist</title>
+  <title>DNSHole dashboard</title>
   <style>
     :root { color-scheme: light dark; --bg:#f3f6f8; --surface:#fff; --text:#172a35; --muted:#647784; --line:#e3ebee; --accent:#16846e; --accent-soft:#e5f5f0; --good:#147a61; --warn:#a26412; --bad:#b34343; --unknown:#176cae; --shadow:0 10px 30px rgba(30,62,70,.05); }
     @media (prefers-color-scheme:dark) { :root:not([data-theme]) { --bg:#111b20; --surface:#19272d; --text:#eaf2f1; --muted:#a1b2b6; --line:#304148; --accent:#5dd1af; --accent-soft:#193e35; --good:#72d9b2; --warn:#f2c37b; --bad:#f09c99; --unknown:#89c4f2; --shadow:0 10px 30px rgba(0,0,0,.13); } }
@@ -47,7 +47,7 @@
     .section-heading { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin:0 0 12px; }
     .device-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px 12px; }
     .device-refresh:disabled { opacity:.65; cursor:wait; }
-    .device-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 320px),1fr)); gap:12px; list-style:none; padding:0; margin:0; }
+    .device-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%, 320px),1fr)); gap:12px; list-style:none; padding:0; margin:0; }
     .device-card { padding:18px 20px; min-width:0; }
     .device-header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
     .device-name { font-weight:750; overflow-wrap:anywhere; min-width:0; padding-top:7px; }
@@ -69,6 +69,8 @@
     .device-card summary { padding:0; font-weight:500; }
     .device-card details ul { margin:8px 0 0; padding-left:20px; overflow-wrap:anywhere; }
     .device-last-seen { color:var(--muted); font-size:12px; margin:10px 0 0; }
+    .device-component { color:var(--muted); font-size:12px; margin:2px 0 0; }
+    .device-component .upgrade { color:var(--warn); font-weight:650; }
     .test-form { padding:20px; display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
     .test-form label { display:grid; gap:5px; flex:1 1 200px; font-weight:650; font-size:13px; }
     .test-form input, .test-form select { width:100%; height:44px; border:1px solid var(--line); border-radius:10px; padding:8px 12px; background:var(--surface); color:var(--text); font:inherit; }
@@ -83,6 +85,7 @@
     .settings-grid label, .settings-form > label { display:grid; gap:6px; font-size:13px; font-weight:650; }
     .settings-form select, .settings-form input[type=url], .settings-form textarea { width:100%; border:1px solid var(--line); border-radius:10px; padding:10px; background:var(--surface); color:var(--text); font:inherit; }
     .checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
+    .settings-grid + .checks { margin-top:16px; }
     .checks label { display:flex; gap:8px; align-items:baseline; font-size:13px; }
     .custom-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
     .custom-row input[type=url] { flex:1 1 240px; }
@@ -114,11 +117,11 @@
 <body>
 <main>
   <header class="topbar">
-    <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"><path d="M 64 10 L 110 28 L 106 70 C 104 92 89 107 64 118 C 39 107 24 92 22 70 L 18 28 Z" stroke-width="5" stroke-linejoin="round"/><line x1="36" y1="42" x2="64" y2="64"/><line x1="92" y1="42" x2="64" y2="64"/><line x1="64" y1="64" x2="64" y2="93"/><circle cx="36" cy="42" r="5" fill="currentColor"/><circle cx="92" cy="42" r="5" fill="currentColor"/><circle cx="64" cy="93" r="5" fill="currentColor"/><circle cx="64" cy="64" r="9"/></svg></span><span>DNSHole</span></div>
+    <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"><path d="M 64 10 L 110 28 L 106 70 C 104 92 89 107 64 118 C 39 107 24 92 22 70 L 18 28 Z" stroke-width="5" stroke-linejoin="round"/><line x1="36" y1="42" x2="64" y2="64"/><line x1="92" y1="42" x2="64" y2="64"/><line x1="64" y1="64" x2="64" y2="93"/><circle cx="36" cy="42" r="5" fill="currentColor"/><circle cx="92" cy="42" r="5" fill="currentColor"/><circle cx="64" cy="93" r="5" fill="currentColor"/><circle cx="64" cy="64" r="9"/></svg></span><span>DNShole</span></div>
     <button class="theme" id="theme" type="button" aria-label="Change color theme">Theme: Auto</button>
   </header>
   <section class="heading">
-    <div><p class="eyebrow">DNSHole Dashboard</p><h1>Blocklist overview</h1><p class="subtitle">A clear view of the list your nodes receive.</p></div>
+    <div><p class="eyebrow">DNShole Dashboard</p><h1>Blocklist overview</h1><p class="subtitle">A clear view of the list your nodes receive.</p></div>
     <button class="refresh" id="refresh" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 12-2L20 12M4 12l2.5 5a7 7 0 0 0 12-2"/></svg><span id="refresh-label">Refresh now</span></button>
   </section>
   <section class="card status" id="status-card" aria-live="polite" data-state="initial">
@@ -177,8 +180,8 @@
   let pollInFlight = null;
   const theme = $('theme');
   let choice = 'auto';
-  try { const saved = localStorage.getItem('dnshole-theme'); if (['auto','light','dark'].includes(saved)) choice = saved; } catch (_) {}
-  function applyTheme() { if (choice === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = choice; theme.textContent = 'Theme: ' + choice[0].toUpperCase() + choice.slice(1); try { localStorage.setItem('dnshole-theme', choice); } catch (_) {} }
+  try { const saved = localStorage.getItem('DNShole-theme'); if (['auto','light','dark'].includes(saved)) choice = saved; } catch (_) {}
+  function applyTheme() { if (choice === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = choice; theme.textContent = 'Theme: ' + choice[0].toUpperCase() + choice.slice(1); try { localStorage.setItem('DNShole-theme', choice); } catch (_) {} }
   theme.addEventListener('click', () => { choice = {auto:'light',light:'dark',dark:'auto'}[choice]; applyTheme(); });
   applyTheme();
   function updateButton() { $('refresh').disabled = running || sending; $('refresh-label').textContent = running || sending ? 'Refreshing\u2026' : 'Refresh now'; }
@@ -280,7 +283,7 @@
       const fit = node.stale ? 'stale report' : !m ? 'no published artifact' : node.fits === true ? (nearlyFull ? 'artifact fits, less than 10% free' : 'current artifact fits') : node.fits === false ? 'current artifact too large' : 'artifact fit unknown';
       const fitState = node.stale || !m || node.fits == null ? 'unknown' : nearlyFull ? 'warning' : node.fits === true ? 'fit' : 'too-large';
       const fitIcon = document.createElement('span'); fitIcon.className = 'indicator storage-icon'; fitIcon.dataset.state = fitState;
-      const slotCount = Array.isArray(node.partitions) ? node.partitions.filter(p => p.type === 1 && p.name.startsWith('dnshole')).length : 0;
+      const slotCount = Array.isArray(node.partitions) ? node.partitions.filter(p => p.type === 1 && p.name.startsWith('DNShole')).length : 0;
       const slotResult = value => value === true ? 'fits' : value === false ? 'too small' : 'unknown';
       fitIcon.title = 'Storage: ' + fit + '. Single slot: ' + slotResult(node.single_slot_fits) + '; dual slot: ' + slotResult(node.dual_slot_fits) + (slotCount === 1 ? '. Badge shows the single-slot result.' : '. Badge: first symbol is single slot, second is dual slot.');
       fitIcon.setAttribute('role', 'img'); fitIcon.setAttribute('aria-label', fitIcon.title); fitIcon.tabIndex = 0;
@@ -327,8 +330,22 @@
         details.append(summary, entries); row.append(details);
       }
       const lastSeen = document.createElement('div'); lastSeen.className = 'device-last-seen';
-      lastSeen.textContent = 'Last seen ' + new Date(node.last_seen).toLocaleString();
-      row.append(lastSeen); nodeList.append(row);
+      const installed = node.list_installed_at ? new Date(node.list_installed_at * 1000).toLocaleString() : 'Unknown';
+      const lastUpdated = document.createElement('div'); lastUpdated.textContent = 'List last updated: ' + installed;
+      const seen = document.createElement('div'); seen.textContent = 'Last seen: ' + new Date(node.last_seen).toLocaleString();
+      lastSeen.append(lastUpdated, seen);
+      row.append(lastSeen);
+      if (node.component_version) {
+        const component = document.createElement('div'); component.className = 'device-component';
+        component.textContent = 'Version: ' + node.component_version;
+        if (node.component_upgrade_available) {
+          const upgrade = document.createElement('span'); upgrade.className = 'upgrade';
+          upgrade.textContent = ' — Upgrade available: ' + node.latest_component_version;
+          component.append(upgrade);
+        }
+        row.append(component);
+      }
+      nodeList.append(row);
     }
     const list = $('sources'); list.replaceChildren();
     const sources = Array.isArray(data.sources) ? data.sources : [];

@@ -12,8 +12,8 @@ DEPENDENCIES = ['esp32', 'network']
 MULTI_CONF = False
 AUTO_LOAD = ['binary_sensor', 'sensor', 'switch', 'text_sensor']
 
-ns = cg.esphome_ns.namespace('dnshole')
-DnsHole = ns.class_('DnsHole', cg.Component)
+ns = cg.esphome_ns.namespace('DNShole')
+DNShole = ns.class_('DNShole', cg.Component)
 FilteringSwitch = ns.class_('FilteringSwitch', switch.Switch)
 
 
@@ -53,7 +53,7 @@ def entity_fields():
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema({
-        cv.GenerateID(): cv.declare_id(DnsHole),
+        cv.GenerateID(): cv.declare_id(DNShole),
         cv.Optional('upstream', default=['1.1.1.1']): cv.All(cv.ensure_list(upstream), cv.Length(min=1, max=4)),
         cv.Required('host'): upstream,
         cv.Required('publisher_public_key'): public_key,

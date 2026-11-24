@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Show the active list installation time and DNShole component version on device cards, including an upgrade notice for versions older than the one bundled with the dashboard.
+
 ## 0.6.1
 
 - Preserve dashboard list settings when uninstalling the app while keeping its configuration folder. Existing settings are migrated on startup.
@@ -15,10 +19,10 @@
 
 ## 0.5.6
 
-- Rename the Home Assistant app to DNSHole Dashboard.
+- Rename the Home Assistant app to DNShole Dashboard.
 - Initialize a newly added second list partition from the active list when the published list has not changed, preserving an existing rollback copy.
 - Record the approximate list installation time using the generator's clock and expose it through an optional ESPHome entity.
-- Group DNSHole entity settings under `dnshole.entities`; flat entity settings are no longer supported.
+- Group DNShole entity settings under `DNShole.entities`; flat entity settings are no longer supported.
 - Require current ESPHome component APIs, node report fields, and manifest timestamps. Update the app and node firmware together.
 - Remove the `test_domains` test seed option; lists are provisioned through the generator or manually.
 
@@ -32,16 +36,16 @@
 
 ## 0.5.3
 
-- Made dnshole.host compulsory in configuration.
+- Made DNShole.host compulsory in configuration.
 - Added bounded DNS concurrency.
 
 ## 0.5.2
 
-- Rename the app and ESPHome component to DNSHole, including configuration, partition labels, storage, and protocol identifiers. Existing installations require reprovisioning.
+- Rename the app and ESPHome component to DNShole, including configuration, partition labels, storage, and protocol identifiers. Existing installations require reprovisioning.
 - Allow an empty source selection to publish an empty blocklist and disable list-based blocking on updated devices.
 - Group source results and HaGeZi licensing information with list settings, and remove the duplicate distribution address card.
 - Add an optional separately mapped LAN port for device reports; the existing port still supports both updates and reports.
-- Group ESPHome component ports under `dnshole.ports` and use the ESPHome device name for reports. Earlier component port and node settings must be updated.
+- Group ESPHome component ports under `DNShole.ports` and use the ESPHome device name for reports. Earlier component port and node settings must be updated.
 
 ## 0.5.1
 
@@ -78,8 +82,8 @@
 
 ## 0.3.7
 
-- Add experimental list updates that discover one or two `dnshole*` data partitions and validate downloads before activation. With two partitions, failed updates retain the previous list; a single partition is overwritten in place.
-- Calculate reported list capacity from the smallest matching partition when one or two `dnshole*` data partitions are present.
+- Add experimental list updates that discover one or two `DNShole*` data partitions and validate downloads before activation. With two partitions, failed updates retain the previous list; a single partition is overwritten in place.
+- Calculate reported list capacity from the smallest matching partition when one or two `DNShole*` data partitions are present.
 
 ## 0.3.6
 
@@ -128,4 +132,4 @@
 
 ## 0.1.0
 
-- Initial release of the DNSHole blocklist generator, with Home Assistant ingress and a separate LAN distribution endpoint.
+- Initial release of the DNShole blocklist generator, with Home Assistant ingress and a separate LAN distribution endpoint.

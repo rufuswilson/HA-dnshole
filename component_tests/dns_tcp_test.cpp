@@ -1,4 +1,4 @@
-#include "../components/dnshole/dns_tcp.h"
+#include "../components/DNShole/dns_tcp.h"
 #include <arpa/inet.h>
 #include <cassert>
 #include <cstring>
@@ -6,7 +6,7 @@
 #include <thread>
 #include <unistd.h>
 #include <vector>
-using namespace esphome::dnshole;
+using namespace esphome::DNShole;
 
 static const uint8_t query[] = {0x12,0x34,1,0,0,1,0,0,0,0,0,0,7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1};
 static bool exact(int fd, void *data, size_t size, bool write) {

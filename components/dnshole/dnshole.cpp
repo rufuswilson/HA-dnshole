@@ -1,4 +1,4 @@
-#include "dnshole.h"
+#include "DNShole.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/application.h"
@@ -13,8 +13,8 @@
 #include <unistd.h>
 #include <time.h>
 
-namespace esphome { namespace dnshole {
-static const char *const TAG = "dnshole";
+namespace esphome { namespace DNShole {
+static const char *const TAG = "DNShole";
 static constexpr uint32_t TASK_STACK_BYTES = 8192;
 static constexpr uint32_t TIMEOUT_MS = 2000;
 static constexpr uint32_t REPORT_STACK_BYTES = 8192;
@@ -24,7 +24,7 @@ void FilteringSwitch::write_state(bool state) {
   publish_state(state);
 }
 
-void DnsHole::loop() {
+void DNShole::loop() {
   uint32_t now = millis();
   if (published_ && now - last_publish_ < 1000) return;
   last_publish_ = now;
@@ -51,14 +51,14 @@ void DnsHole::loop() {
   }
 }
 
-void DnsHole::set_reporting(uint32_t host, uint16_t port) {
+void DNShole::set_reporting(uint32_t host, uint16_t port) {
   report_host_ = host; report_port_ = port;
 }
 
-void DnsHole::setup() {
+void DNShole::setup() {
   list_mutex_ = xSemaphoreCreateMutex();
   if (!list_mutex_) { ESP_LOGE(TAG, "Cannot create list mutex"); mark_failed(); return; }
-  if (xTaskCreate(task_entry, "dnshole", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS) {
+  if (xTaskCreate(task_entry, "DNShole", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS) {
     ESP_LOGE(TAG, "Could not create DNS task");
     mark_failed();
   }
@@ -74,11 +74,11 @@ void DnsHole::setup() {
     }
   }
 }
-void DnsHole::dump_config() {
-  ESP_LOGCONFIG(TAG, "DNSHole prototype: UDP and TCP port %u, bounded DNS packets", port_);
+void DNShole::dump_config() {
+  ESP_LOGCONFIG(TAG, "DNShole prototype: UDP and TCP port %u, bounded DNS packets", port_);
 }
-void DnsHole::task_entry(void *arg) { static_cast<DnsHole *>(arg)->run(); vTaskDelete(nullptr); }
-void DnsHole::report_task_entry(void *arg) { static_cast<DnsHole *>(arg)->report_loop(); vTaskDelete(nullptr); }
+void DNShole::task_entry(void *arg) { static_cast<DNShole *>(arg)->run(); vTaskDelete(nullptr); }
+void DNShole::report_task_entry(void *arg) { static_cast<DNShole *>(arg)->report_loop(); vTaskDelete(nullptr); }
 
 static bool wait_socket(int fd, bool writing, TickType_t started) {
   TickType_t elapsed = xTaskGetTickCount() - started;
@@ -98,7 +98,7 @@ static bool send_all(int fd, const char *data, size_t size, TickType_t started) 
   }
   return true;
 }
-void DnsHole::report_loop() {
+void DNShole::report_loop() {
   for (size_t i = 0; i < 4; ++i)
     snprintf(report_token_ + i * 8, 9, "%08lx", static_cast<unsigned long>(esp_random()));
   int fd = -1;
@@ -151,14 +151,16 @@ void DnsHole::report_loop() {
     if (fd < 0) vTaskDelay(pdMS_TO_TICKS(interval));
   }
 }
-bool DnsHole::send_report() {
+bool DNShole::send_report() {
   char body[4096];
   char digest_json[67] = "null";
   uint32_t list_offset = 0, list_size = 0;
+  uint64_t installed = 0;
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
   if (serving_ && active_ >= 0 && slots_[active_]) {
     list_offset = slots_[active_]->address;
     list_size = stores_[active_].size();
+    installed = installed_time_;
   }
   if (serving_ && digest_known_) {
     static const char hex[] = "0123456789abcdef";
@@ -223,6 +225,11 @@ bool DnsHole::send_report() {
     if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
     used += n;
   }
+  int n = snprintf(body + used, sizeof(body) - used,
+                   ",\"component_version\":\"%s\",\"list_installed_at\":%llu",
+                   COMPONENT_VERSION, static_cast<unsigned long long>(installed));
+  if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
+  used += n;
   if (static_cast<size_t>(used) + 1 >= sizeof(body)) return false;
   body[used++] = '}'; body[used] = 0;
   char header[192];
@@ -253,9 +260,9 @@ bool DnsHole::send_report() {
   return ok;
 }
 
-void DnsHole::tcp_task_entry(void *arg) { static_cast<DnsHole *>(arg)->tcp_loop(); vTaskDelete(nullptr); }
-TcpAction DnsHole::tcp_query(void *context, uint8_t *packet, size_t &length, DnsQuery &parsed) {
-  auto *self = static_cast<DnsHole *>(context);
+void DNShole::tcp_task_entry(void *arg) { static_cast<DNShole *>(arg)->tcp_loop(); vTaskDelete(nullptr); }
+TcpAction DNShole::tcp_query(void *context, uint8_t *packet, size_t &length, DnsQuery &parsed) {
+  auto *self = static_cast<DNShole *>(context);
   char domain[254];
   if (!parse_query(packet, length, domain, sizeof(domain), parsed)) return TcpAction::DROP;
   if (parsed.version) {
@@ -280,8 +287,8 @@ TcpAction DnsHole::tcp_query(void *context, uint8_t *packet, size_t &length, Dns
   }
   return TcpAction::FORWARD;
 }
-void DnsHole::tcp_worker_entry(void *arg) { static_cast<DnsHole *>(arg)->tcp_worker(); vTaskDelete(nullptr); }
-void DnsHole::tcp_worker() {
+void DNShole::tcp_worker_entry(void *arg) { static_cast<DNShole *>(arg)->tcp_worker(); vTaskDelete(nullptr); }
+void DNShole::tcp_worker() {
   unsigned index = tcp_buffer_index_.fetch_add(1);
   if (index >= TCP_WORKERS) return;
   auto &buffers = tcp_buffers_[index];
@@ -292,7 +299,7 @@ void DnsHole::tcp_worker() {
     close(client);
   }
 }
-void DnsHole::tcp_loop() {
+void DNShole::tcp_loop() {
   tcp_queue_ = xQueueCreate(TCP_WORKERS, sizeof(int));
   if (!tcp_queue_) { ESP_LOGE(TAG, "Cannot create TCP client queue"); return; }
   unsigned workers = 0;
@@ -329,12 +336,12 @@ static int udp_socket() {
   if (fd >= 0 && fcntl(fd, F_SETFL, O_NONBLOCK) < 0) { close(fd); return -1; }
   return fd;
 }
-void DnsHole::run() {
+void DNShole::run() {
   unsigned matching = 0;
   esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, nullptr);
   while (it) {
     const esp_partition_t *part = esp_partition_get(it);
-    if (part && strncmp(part->label, "dnshole", 7) == 0) {
+    if (part && strncmp(part->label, "DNShole", 7) == 0) {
       ++matching;
       // Sort by label so partition-table order does not change slot selection.
       if (!slots_[0] || strcmp(part->label, slots_[0]->label) < 0) {
@@ -344,7 +351,7 @@ void DnsHole::run() {
     it = esp_partition_next(it);
   }
   if (matching > 2) {
-    ESP_LOGE(TAG, "Found more than two dnshole* data partitions; list storage disabled");
+    ESP_LOGE(TAG, "Found more than two DNShole* data partitions; list storage disabled");
     slots_[0] = slots_[1] = nullptr;
   }
   if (slots_[0]) ESP_LOGI(TAG, "List slot 0: %s", slots_[0]->label);
@@ -459,4 +466,4 @@ void DnsHole::run() {
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
-}}  // namespace esphome::dnshole
+}}  // namespace esphome::DNShole

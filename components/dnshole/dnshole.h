@@ -14,14 +14,15 @@
 #include "lwip/sockets.h"
 #include <atomic>
 
-namespace esphome { namespace dnshole {
-class DnsHole;
+namespace esphome { namespace DNShole {
+static constexpr char COMPONENT_VERSION[] = "0.1.0";
+class DNShole;
 class FilteringSwitch : public switch_::Switch {
  public:
-  void set_parent(DnsHole *parent) { parent_ = parent; }
+  void set_parent(DNShole *parent) { parent_ = parent; }
  protected:
   void write_state(bool state) override;
-  DnsHole *parent_{nullptr};
+  DNShole *parent_{nullptr};
 };
 class PartitionReader : public Reader {
  public:
@@ -37,7 +38,7 @@ class PartitionReader : public Reader {
   const esp_partition_t *partition_{nullptr};
   uint16_t reads_{0};
 };
-class DnsHole : public Component {
+class DNShole : public Component {
  public:
   void add_upstream(uint32_t ip) { if (upstream_count_ < 4) upstream_[upstream_count_++] = ip; }
   void set_port(uint16_t port) { port_ = port; }
@@ -131,4 +132,4 @@ class DnsHole : public Component {
   QueueHandle_t tcp_queue_{nullptr};
   std::atomic<unsigned> tcp_buffer_index_{0};
 };
-}}  // namespace esphome::dnshole
+}}  // namespace esphome::DNShole

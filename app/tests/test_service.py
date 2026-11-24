@@ -296,7 +296,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             g.manifest = {"size": 100}
             def report(name, size):
-                return {**NODE_STATUS, "node": name, "firmware": None, "dns_port": 53, "partitions": [{"name": "dnshole", "type": 1,
+                return {**NODE_STATUS, "node": name, "firmware": None, "dns_port": 53, "partitions": [{"name": "DNShole", "type": 1,
                         "subtype": 64, "offset": 65536, "size": size}]}
             g.record_node(report("small", 99))
             g.record_node(report("exact", 100))
@@ -348,6 +348,30 @@ class ContractTests(unittest.TestCase):
             self.assertIsNone(g.node_status()[0]["firmware"])
             with self.assertRaises(ValueError):
                 g.record_node({k: v for k, v in report.items() if k != "firmware"})
+
+    def test_component_version_and_list_installation_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": [],
+                      "component_version": "0.1.0", "list_installed_at": 1767225600}
+            for version, expected in (("0.0.9", True), ("0.1.0", False), ("0.10.0", False), (None, None)):
+                with self.subTest(version=version):
+                    g.record_node({**report, "component_version": version})
+                    node = g.node_status()[0]
+                    self.assertEqual(node["component_upgrade_available"], expected)
+                    self.assertEqual(node["list_installed_at"], 1767225600)
+            for invalid in (True, -1, 253402300800, "123"):
+                with self.subTest(installed=invalid), self.assertRaises(ValueError):
+                    g.record_node({**report, "list_installed_at": invalid})
+            for invalid in ("1.0", "01.0.0", "1.0.0-beta", 1):
+                with self.subTest(version=invalid), self.assertRaises(ValueError):
+                    g.record_node({**report, "component_version": invalid})
+            g.record_node({**report, "list_installed_at": 0})
+            self.assertIsNone(g.node_status()[0]["list_installed_at"])
+
+    def test_dashboard_component_version_matches_firmware(self):
+        header = (Path(__file__).resolve().parents[2] / "components/DNShole/DNShole.h").read_text(encoding="utf-8")
+        self.assertIn(f'COMPONENT_VERSION[] = "{service.LATEST_COMPONENT_VERSION}"', header)
 
     def test_list_storage_report(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -416,7 +440,7 @@ class ContractTests(unittest.TestCase):
             thread.start()
             try:
                 url = f"http://127.0.0.1:{server.server_port}/node-report"
-                body = json.dumps({**NODE_STATUS, "node": "esp-a", "firmware": None, "dns_port": 53, "partitions": [{"name": "dnshole", "type": 1,
+                body = json.dumps({**NODE_STATUS, "node": "esp-a", "firmware": None, "dns_port": 53, "partitions": [{"name": "DNShole", "type": 1,
                                    "subtype": 64, "offset": 65536, "size": 65536}]}).encode()
                 with urlopen(Request(url, data=body, method="POST")) as response:
                     self.assertEqual(response.status, 204)

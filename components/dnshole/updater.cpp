@@ -1,4 +1,4 @@
-#include "dnshole.h"
+#include "DNShole.h"
 #include "esphome/core/log.h"
 #include "esp_http_client.h"
 #include "esp_timer.h"
@@ -11,9 +11,9 @@
 #include <cmath>
 #include <cstring>
 
-namespace esphome { namespace dnshole {
+namespace esphome { namespace DNShole {
 namespace {
-static const char *const TAG = "dnshole.update";
+static const char *const TAG = "DNShole.update";
 constexpr uint32_t META_MAGIC = 0x324c4845;
 constexpr int64_t DEADLINE_US = 300LL * 1000000;
 struct Record { uint32_t size; uint32_t count; uint8_t digest[32]; };
@@ -145,15 +145,15 @@ esp_http_client_handle_t open_http(const char *url, int64_t &length) {
 void close_http(esp_http_client_handle_t c) { esp_http_client_close(c); esp_http_client_cleanup(c); }
 }
 
-bool DnsHole::hash_slot(int slot, uint8_t *digest) {
+bool DNShole::hash_slot(int slot, uint8_t *digest) {
   return slot >= 0 && slot < 2 && hash_partition(slots_[slot], stores_[slot].size(), digest);
 }
-uint64_t DnsHole::installed_time_for(const uint8_t *digest) {
+uint64_t DNShole::installed_time_for(const uint8_t *digest) {
   Times times{};
   return read_times(times) ? find_time(times, digest) : 0;
 }
 
-bool DnsHole::load_active() {
+bool DNShole::load_active() {
   Metadata meta{};
   MetadataState state = read_metadata(meta);
   if (state == MetadataState::ERROR) return false;
@@ -180,8 +180,8 @@ bool DnsHole::load_active() {
   return false;
 }
 
-void DnsHole::update_task_entry(void *arg) { static_cast<DnsHole *>(arg)->update_loop(); vTaskDelete(nullptr); }
-void DnsHole::update_loop() {
+void DNShole::update_task_entry(void *arg) { static_cast<DNShole *>(arg)->update_loop(); vTaskDelete(nullptr); }
+void DNShole::update_loop() {
   unsigned failures = 0;
   for (;;) {
     update_state_.store(1); report_requested_.store(true);
@@ -199,7 +199,7 @@ void DnsHole::update_loop() {
     }
   }
 }
-bool DnsHole::update_once() {
+bool DNShole::update_once() {
   if (!slots_[0] || slots_[0]->encrypted || (slots_[1] && slots_[1]->encrypted)) return false;
   const bool single_slot = slots_[1] == nullptr;
   int64_t deadline = esp_timer_get_time() + DEADLINE_US, length;
@@ -240,7 +240,7 @@ bool DnsHole::update_once() {
   if (ok) {
     uint64_t sequence = static_cast<uint64_t>(sequence_item->valuedouble);
     char payload[512];
-    int written = snprintf(payload, sizeof(payload), "DNSHOLE-MANIFEST-1\n%llu\n%u\n%u\n%u\n%s\n%s\n",
+    int written = snprintf(payload, sizeof(payload), "DNShole-MANIFEST-1\n%llu\n%u\n%u\n%u\n%s\n%s\n",
         static_cast<unsigned long long>(sequence), static_cast<unsigned>(format), static_cast<unsigned>(size),
         static_cast<unsigned>(count), hash_item->valuestring, url_item->valuestring);
     ok = written > 0 && static_cast<size_t>(written) < sizeof(payload) &&
@@ -361,4 +361,4 @@ bool DnsHole::update_once() {
   ESP_LOGI(TAG, "Activated validated list with %u domains", static_cast<unsigned>(count));
   return true;
 }
-}}  // namespace esphome::dnshole
+}}  // namespace esphome::DNShole

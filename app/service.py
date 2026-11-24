@@ -26,6 +26,8 @@ MIN_COUNT = 10000
 HISTORY_LIMIT = 50
 RETAIN_RECENT = 5
 BLOB_GRACE_SECONDS = 7 * 24 * 3600
+# Keep in sync with COMPONENT_VERSION in components/DNShole/DNShole.h.
+LATEST_COMPONENT_VERSION = "0.1.0"
 
 
 def retry_delay(failures, base=60, cap=3600):
@@ -35,7 +37,7 @@ def retry_delay(failures, base=60, cap=3600):
 
 
 def manifest_payload(m):
-    return ("DNSHOLE-MANIFEST-1\n{sequence}\n{format}\n{size}\n{count}\n{sha256}\n{url}\n".format(**m)).encode("ascii")
+    return ("DNShole-MANIFEST-1\n{sequence}\n{format}\n{size}\n{count}\n{sha256}\n{url}\n".format(**m)).encode("ascii")
 
 
 def signing_key(directory):
@@ -278,7 +280,7 @@ def fetch(url, allow_private):
         target = parts.path or "/"
         if parts.query:
             target += "?" + parts.query
-        conn.request("GET", target, headers={"Accept-Encoding": "identity", "User-Agent": "DNSHole-App/0.1"})
+        conn.request("GET", target, headers={"Accept-Encoding": "identity", "User-Agent": "DNShole-App/0.1"})
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError(f"source returned HTTP {response.status} (redirects are disabled)")
@@ -399,8 +401,14 @@ class Generator:
         self.lock.release()
 
     def record_node(self, report, peer=None):
-        if not isinstance(report, dict) or not {"node", "partitions", "dns_port", "firmware", "list_sha256", "update_state"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state", "dns_port", "firmware", "list_storage"}:
+        if not isinstance(report, dict) or not {"node", "partitions", "dns_port", "firmware", "list_sha256", "update_state"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at"}:
             raise ValueError("invalid node report")
+        component_version = report.get("component_version")
+        if component_version is not None and (not isinstance(component_version, str) or not re.fullmatch(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})", component_version)):
+            raise ValueError("invalid component version")
+        installed = report.get("list_installed_at")
+        if installed is not None and (type(installed) is not int or not 0 <= installed <= 253402300799):
+            raise ValueError("invalid list installation time")
         dns_port = report.get("dns_port")
         if type(dns_port) is not int or not 1 <= dns_port <= 65535:
             raise ValueError("invalid DNS port")
@@ -455,7 +463,7 @@ class Generator:
         if list_storage is not None:
             if (not isinstance(list_storage, dict) or set(list_storage) != {"offset", "size"} or
                 any(type(list_storage[k]) is not int for k in ("offset", "size")) or
-                not any(p["type"] == 1 and p["name"].startswith("dnshole") and
+                not any(p["type"] == 1 and p["name"].startswith("DNShole") and
                         p["offset"] == list_storage["offset"] and 0 < list_storage["size"] <= p["size"]
                         for p in clean)):
                 raise ValueError("invalid list storage")
@@ -470,7 +478,8 @@ class Generator:
                                 "refresh_endpoint": (str(address), refresh_port, refresh_token) if address and refresh_port else None,
                                 "update_supported": bool(report.get("can_update", False)),
                                 "list_sha256": digest, "update_state": update_state, "firmware": firmware,
-                                "list_storage": list_storage}
+                                "list_storage": list_storage, "component_version": component_version,
+                                "list_installed_at": installed or None}
 
     def node_status(self):
         now = time.monotonic()
@@ -488,10 +497,13 @@ class Generator:
             node["list_status"] = ("unknown" if node["stale"] or not digest or not published
                                    else "current" if digest == published else "obsolete")
             node["list_version"] = digest[:24] if digest else None
+            version = node["component_version"]
+            node["component_upgrade_available"] = (tuple(map(int, version.split("."))) < tuple(map(int, LATEST_COMPONENT_VERSION.split(".")))) if version else None
+            node["latest_component_version"] = LATEST_COMPONENT_VERSION
             node["can_refresh"] = bool(node.pop("refresh_endpoint"))
             update_supported = node.pop("update_supported")
             node["can_update"] = node["can_refresh"] and update_supported
-            slots = [p["size"] for p in node["partitions"] if p["name"].startswith("dnshole") and p["type"] == 1]
+            slots = [p["size"] for p in node["partitions"] if p["name"].startswith("DNShole") and p["type"] == 1]
             node["capacity"] = min(slots) if 1 <= len(slots) <= 2 else None
             comparable = size is not None and not node["stale"] and 1 <= len(slots) <= 2
             node["single_slot_fits"] = (size <= min(max(slots), blocklist_format.MAX_BLOB_SIZE) if comparable else None)

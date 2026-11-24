@@ -10,8 +10,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-IMAGE = os.environ.get("DNSHOLE_TEST_IMAGE", "dnshole-ha-test:local")
-name = "dnshole-test-" + uuid.uuid4().hex[:10]
+IMAGE = os.environ.get("DNSHOLE_TEST_IMAGE", "DNShole-ha-test:local")
+name = "DNShole-test-" + uuid.uuid4().hex[:10]
 source, app = name + "-source", name + "-app"
 
 
@@ -61,13 +61,16 @@ def main():
             request = urllib.request.Request(f"http://127.0.0.1:{ports[8081]}/node-report", data=report, method="POST")
             with urllib.request.urlopen(request, timeout=2) as response:
                 assert response.status == 204
-            assert b"DNSHole blocklist" in wait_for(admin + "/")
+            assert b"DNSHole dashboard" in wait_for(admin + "/")
             assert wait_for(admin + "/health") == b"ok"
             docker("stop", source)
             docker("restart", app)
             # Docker can allocate a different host port on restart.
             distribution = "http://127.0.0.1:" + docker("port", app, "8080").stdout.strip().rsplit(":", 1)[1]
             restored = json.loads(wait_for(distribution + "/manifest.json"))
+            # served_at is generated for each response, not part of the saved manifest.
+            assert isinstance(restored.pop("served_at"), int)
+            assert isinstance(manifest.pop("served_at"), int)
             assert restored == manifest
             print("PASS: image published 10,000 domains; LAN endpoints, ingress, and restart with source unavailable")
         finally:

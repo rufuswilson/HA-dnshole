@@ -1,10 +1,10 @@
-#include "../components/dnshole/core.h"
+#include "../components/DNShole/core.h"
 #include <cassert>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <vector>
-using namespace esphome::dnshole;
+using namespace esphome::DNShole;
 class Memory : public Reader {
  public:
   std::vector<uint8_t> bytes;

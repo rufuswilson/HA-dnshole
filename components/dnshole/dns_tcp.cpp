@@ -15,7 +15,7 @@
 #include <arpa/inet.h>
 #endif
 
-namespace esphome { namespace dnshole {
+namespace esphome { namespace DNShole {
 namespace {
 constexpr int64_t DEADLINE_MS = 3000;
 int64_t now_ms() {
@@ -117,4 +117,4 @@ void serve_tcp_client(int client, const uint32_t *upstreams, size_t count, uint1
     if (now < 0 || !send_frame(client, answer, answer_len, now + DEADLINE_MS)) return;
   }
 }
-}}  // namespace esphome::dnshole
+}}  // namespace esphome::DNShole
