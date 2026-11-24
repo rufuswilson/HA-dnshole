@@ -33,6 +33,13 @@ def validate_endpoints(config):
     return config
 
 
+def public_key(value):
+    value = cv.string_strict(value)
+    if not re.fullmatch(r'04[0-9a-f]{128}', value):
+        raise cv.Invalid('publisher_public_key must be a lowercase uncompressed P-256 public key')
+    return value
+
+
 def entity_fields():
     return {
         cv.Optional('status_dns'): binary_sensor.binary_sensor_schema(),
@@ -49,6 +56,7 @@ CONFIG_SCHEMA = cv.All(
         cv.GenerateID(): cv.declare_id(DnsHole),
         cv.Optional('upstream', default=['1.1.1.1']): cv.All(cv.ensure_list(upstream), cv.Length(min=1, max=4)),
         cv.Required('host'): upstream,
+        cv.Required('publisher_public_key'): public_key,
         cv.Optional('ports', default={}): cv.Schema({
             cv.Optional('dns', default=53): cv.port,
             cv.Optional('update', default=8080): cv.port,
@@ -67,6 +75,7 @@ async def to_code(config):
     esp32.request_http_client()
     esp32.include_builtin_idf_component('json')
     var = cg.new_Pvariable(config[CONF_ID])
+    cg.add(var.set_publisher_public_key(config['publisher_public_key']))
     await cg.register_component(var, config)
     entities = config.get('entities', {})
     if 'list_installed' in entities:

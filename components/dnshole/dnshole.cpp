@@ -102,6 +102,7 @@ void DnsHole::report_loop() {
   for (size_t i = 0; i < 4; ++i)
     snprintf(report_token_ + i * 8, 9, "%08lx", static_cast<unsigned long>(esp_random()));
   int fd = -1;
+  unsigned failures = 0;
   for (;;) {
     if (fd < 0) {
       fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -116,7 +117,12 @@ void DnsHole::report_loop() {
     bool sent = send_report();
     if (!sent) ESP_LOGW(TAG, "Could not send partition report");
     TickType_t started = xTaskGetTickCount();
-    uint32_t interval = sent && fd >= 0 ? 300000 : 30000;
+    bool healthy = sent && fd >= 0;
+    failures = healthy ? 0 : (failures < 7 ? failures + 1 : 7);
+    uint32_t ceiling = healthy ? 330000 : (30000U << (failures - 1));
+    if (!healthy && ceiling > 900000) ceiling = 900000;
+    uint32_t floor = healthy ? 270000 : ceiling / 2;
+    uint32_t interval = floor + esp_random() % (ceiling - floor + 1);
     while (fd >= 0) {
       TickType_t elapsed = xTaskGetTickCount() - started;
       if (elapsed >= pdMS_TO_TICKS(interval) || report_requested_.load()) break;
@@ -142,13 +148,18 @@ void DnsHole::report_loop() {
           !memcmp(message, update_prefix, sizeof(update_prefix) - 1) &&
           !memcmp(message + sizeof(update_prefix) - 1, report_token_, 32)) update_requested_.store(true);
     }
-    if (fd < 0) vTaskDelay(pdMS_TO_TICKS(30000));
+    if (fd < 0) vTaskDelay(pdMS_TO_TICKS(interval));
   }
 }
 bool DnsHole::send_report() {
   char body[4096];
   char digest_json[67] = "null";
+  uint32_t list_offset = 0, list_size = 0;
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
+  if (serving_ && active_ >= 0 && slots_[active_]) {
+    list_offset = slots_[active_]->address;
+    list_size = stores_[active_].size();
+  }
   if (serving_ && digest_known_) {
     static const char hex[] = "0123456789abcdef";
     digest_json[0] = '"';
@@ -203,6 +214,12 @@ bool DnsHole::send_report() {
   }
   if (!firmware_reported) {
     int n = snprintf(body + used, sizeof(body) - used, ",\"firmware\":null");
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
+    used += n;
+  }
+  if (list_size) {
+    int n = snprintf(body + used, sizeof(body) - used, ",\"list_storage\":{\"offset\":%lu,\"size\":%lu}",
+                     static_cast<unsigned long>(list_offset), static_cast<unsigned long>(list_size));
     if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
     used += n;
   }

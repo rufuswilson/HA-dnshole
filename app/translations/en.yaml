@@ -4,5 +4,7 @@ configuration:
     description: Use auto to detect the host address and mapped port, or enter an HTTP origin reachable by your devices.
   refresh_hours:
     name: Refresh interval (hours)
+  retain_publications:
+    name: Recent publications to retain
   allow_private_sources:
     name: Allow private network sources

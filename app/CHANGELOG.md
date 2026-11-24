@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- Sign manifests with ECDSA P-256 and verify them on nodes using a pinned publisher public key and persistent sequence-based replay protection. Configure the key and update each node's firmware; older firmware does not verify signatures.
+- Add dashboard history for the last 50 successful publications, including source results.
+- Automatically clean up old blobs while retaining the current artifact, a configurable number of recent publications (five by default), and a seven-day grace period. Clients holding older manifests must fetch a fresh one.
+- Add capped exponential backoff and jitter for generator refreshes, node updates, and reports.
+- Show the active list's partition usage percentage in device details.
+- Replace the dashboard and app artwork with an original public-domain shield and network-node design.
+
 ## 0.5.6
 
 - Rename the Home Assistant app to DNSHole Dashboard.

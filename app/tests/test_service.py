@@ -20,6 +20,46 @@ NODE_STATUS = {"list_sha256": None, "update_state": "idle"}
 
 
 class ContractTests(unittest.TestCase):
+    def test_signed_publications_increment_and_detect_tampering(self):
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({"advertised_url": "http://192.168.1.2:8080"}, tmp)
+            self.assertTrue(g.refresh(), g.error)
+            manifest = g.manifest.copy()
+            g.signing_key.public_key().verify(bytes.fromhex(manifest["signature"]), service.manifest_payload(manifest), ec.ECDSA(hashes.SHA256()))
+            with self.assertRaises(InvalidSignature):
+                g.signing_key.public_key().verify(bytes.fromhex(manifest["signature"]), service.manifest_payload({**manifest, "size": 17}), ec.ECDSA(hashes.SHA256()))
+            restored = service.Generator({"advertised_url": "http://192.168.1.2:8080"}, tmp)
+            self.assertEqual(restored.public_key, g.public_key)
+            self.assertTrue(restored.refresh(), restored.error)
+            self.assertGreater(restored.manifest["sequence"], manifest["sequence"])
+            (Path(tmp) / "sequence.txt").unlink()
+            self.assertFalse(restored.refresh())
+            (Path(tmp) / "signing-key.pem").unlink()
+            with self.assertRaisesRegex(RuntimeError, "signing key is missing"):
+                service.Generator({"advertised_url": "http://192.168.1.2:8080"}, tmp)
+
+    def test_retention_preserves_current_recent_and_grace_period(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({"advertised_url": "http://192.168.1.2:8080", "retain_publications": 1}, tmp)
+            self.assertTrue(g.refresh(), g.error)
+            old = Path(tmp) / ("a" * 64 + ".bin")
+            recent = Path(tmp) / ("b" * 64 + ".bin")
+            fresh = Path(tmp) / ("c" * 64 + ".bin")
+            for path in (old, recent, fresh):
+                path.write_bytes(b"x")
+            past = time.time() - service.BLOB_GRACE_SECONDS - 60
+            os.utime(old, (past, past)); os.utime(recent, (past, past))
+            g.history = [{"sha256": recent.stem}]
+            g.cleanup_blobs()
+            self.assertFalse(old.exists())
+            self.assertTrue(recent.exists())
+            self.assertTrue(fresh.exists())
+            self.assertTrue((Path(tmp) / (g.manifest["sha256"] + ".bin")).exists())
+
     def test_detect_address_and_port_and_override(self):
         network = {"interfaces": [{"primary": True, "enabled": True, "connected": True, "ipv4": {"address": ["192.168.5.9/24"]}},
                                   {"primary": False, "enabled": True, "connected": True, "ipv4": {"address": ["10.0.0.1/24"]}}]}
@@ -272,6 +312,20 @@ class ContractTests(unittest.TestCase):
             self.assertIsNone(g.node_status()[0]["firmware"])
             with self.assertRaises(ValueError):
                 g.record_node({k: v for k, v in report.items() if k != "firmware"})
+
+    def test_list_storage_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            report = {**NODE_STATUS, "node": "device", "dns_port": 53, "firmware": None,
+                      "partitions": [{"name": "dnshole_a", "type": 1, "subtype": 64, "offset": 4096, "size": 1024}]}
+            g.record_node({**report, "list_storage": {"offset": 4096, "size": 669}})
+            self.assertEqual(g.node_status()[0]["list_storage"], {"offset": 4096, "size": 669})
+            for invalid in ({}, {"offset": 4096, "size": 0}, {"offset": 4096, "size": 1025},
+                            {"offset": 1, "size": 10}, {"offset": 4096, "size": True}):
+                with self.subTest(list_storage=invalid), self.assertRaises(ValueError):
+                    g.record_node({**report, "list_storage": invalid})
+            g.record_node(report)
+            self.assertIsNone(g.node_status()[0]["list_storage"])
 
     def test_partition_prefix_capacity(self):
         with tempfile.TemporaryDirectory() as tmp:

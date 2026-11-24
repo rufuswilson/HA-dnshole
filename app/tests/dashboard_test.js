@@ -55,7 +55,7 @@ vm.runInNewContext(script, context);
   assert.equal(elements.get('artifact-size').textContent, '16 bytes');
   data.manifest = {count: 1, size: 100, version: 'abc', sha256: 'a'.repeat(64), url: 'http://example/list'};
   data.nodes = [
-    {node: 'up-to-date', partitions: [{name: 'ota_0', type: 0, size: 4096, offset: 65536}, {name: 'dnshole_a', type: 1, size: 1024, offset: 4096}], firmware: {offset: 65536, size: 2048}, single_slot_fits: true, dual_slot_fits: null, list_version: 'a'.repeat(24), list_status: 'current', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
+    {node: 'up-to-date', partitions: [{name: 'ota_0', type: 0, size: 4096, offset: 65536}, {name: 'dnshole_a', type: 1, size: 1024, offset: 4096}], firmware: {offset: 65536, size: 2048}, list_storage: {offset: 4096, size: 669}, single_slot_fits: true, dual_slot_fits: null, list_version: 'a'.repeat(24), list_status: 'current', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
     {node: 'old', partitions: [], list_version: 'b'.repeat(24), list_status: 'obsolete', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
     {node: 'unknown', partitions: [], list_version: null, list_status: 'unknown', last_seen: '2026-01-01T00:00:00Z'},
   ];
@@ -68,7 +68,7 @@ vm.runInNewContext(script, context);
   assert.equal(rows[0].children[1].children[0].textContent, 'Details');
   const partitions = rows[0].children[1].children[1].children;
   assert.equal(partitions[0].textContent, 'ota_0: 4,096 bytes at 0x10000 (running firmware: 2,048 bytes, 50% used)');
-  assert.equal(partitions[1].textContent, 'dnshole_a: 1,024 bytes at 0x1000');
+  assert.equal(partitions[1].textContent, 'dnshole_a: 1,024 bytes at 0x1000 (65.3% used)');
   assert.match(rows[0].children[2].textContent, /^Last seen /);
   assert.equal(indicators(rows[0]).length, 2);
   assert.match(indicators(rows[0])[0].title, /^Storage:/);

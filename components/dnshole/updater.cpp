@@ -2,9 +2,12 @@
 #include "esphome/core/log.h"
 #include "esp_http_client.h"
 #include "esp_timer.h"
+#include "esp_random.h"
 #include "nvs.h"
 #include "cJSON.h"
 #include "mbedtls/sha256.h"
+#include "mbedtls/ecdsa.h"
+#include "mbedtls/ecp.h"
 #include <cmath>
 #include <cstring>
 
@@ -80,6 +83,47 @@ bool parse_digest(const char *s, uint8_t *out) {
   }
   return true;
 }
+bool decode_hex(const char *s, uint8_t *out, size_t bytes) {
+  if (!s || strlen(s) != bytes * 2) return false;
+  for (size_t i = 0; i < bytes; ++i) {
+    auto nibble = [](char c) -> int { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    int a = nibble(s[i * 2]), b = nibble(s[i * 2 + 1]);
+    if (a < 0 || b < 0) return false;
+    out[i] = static_cast<uint8_t>(a * 16 + b);
+  }
+  return true;
+}
+bool verify_manifest(const char *key, const char *signature, const char *payload, uint64_t sequence) {
+  uint8_t public_key[65], sig[72], hash[32];
+  if (!decode_hex(key, public_key, sizeof(public_key)) || !signature) return false;
+  size_t sig_len = strlen(signature) / 2;
+  if (sig_len < 8 || sig_len > sizeof(sig) || !decode_hex(signature, sig, sig_len) ||
+      mbedtls_sha256(reinterpret_cast<const uint8_t *>(payload), strlen(payload), hash, 0) != 0) return false;
+  mbedtls_ecdsa_context ctx; mbedtls_ecdsa_init(&ctx);
+  bool ok = mbedtls_ecp_group_load(&ctx.MBEDTLS_PRIVATE(grp), MBEDTLS_ECP_DP_SECP256R1) == 0 &&
+      mbedtls_ecp_point_read_binary(&ctx.MBEDTLS_PRIVATE(grp), &ctx.MBEDTLS_PRIVATE(Q), public_key, sizeof(public_key)) == 0 &&
+      mbedtls_ecdsa_read_signature(&ctx, hash, sizeof(hash), sig, sig_len) == 0;
+  mbedtls_ecdsa_free(&ctx);
+  if (!ok) return false;
+  struct Replay { uint64_t sequence; uint8_t hash[32]; uint8_t key_hash[32]; } saved{};
+  uint8_t key_hash[32];
+  if (mbedtls_sha256(public_key, sizeof(public_key), key_hash, 0) != 0) return false;
+  nvs_handle_t nvs;
+  if (nvs_open("dnshole_lists", NVS_READWRITE, &nvs) != ESP_OK) return false;
+  size_t size = sizeof(saved);
+  esp_err_t err = nvs_get_blob(nvs, "replay", &saved, &size);
+  if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) { nvs_close(nvs); return false; }
+  if (err == ESP_OK && size != sizeof(saved)) { nvs_close(nvs); return false; }
+  if (err == ESP_OK && memcmp(saved.key_hash, key_hash, sizeof(key_hash))) err = ESP_ERR_NVS_NOT_FOUND;
+  if (err == ESP_OK && (sequence < saved.sequence ||
+      (sequence == saved.sequence && memcmp(saved.hash, hash, sizeof(hash))))) { nvs_close(nvs); return false; }
+  if (err == ESP_ERR_NVS_NOT_FOUND || sequence > saved.sequence) {
+    saved.sequence = sequence; memcpy(saved.hash, hash, sizeof(hash));
+    memcpy(saved.key_hash, key_hash, sizeof(key_hash));
+    ok = nvs_set_blob(nvs, "replay", &saved, sizeof(saved)) == ESP_OK && nvs_commit(nvs) == ESP_OK;
+  }
+  nvs_close(nvs); return ok;
+}
 bool number(cJSON *root, const char *key, uint32_t &out) {
   cJSON *item = cJSON_GetObjectItemCaseSensitive(root, key);
   if (!cJSON_IsNumber(item) || !std::isfinite(item->valuedouble) || item->valuedouble < 0 ||
@@ -138,12 +182,17 @@ bool DnsHole::load_active() {
 
 void DnsHole::update_task_entry(void *arg) { static_cast<DnsHole *>(arg)->update_loop(); vTaskDelete(nullptr); }
 void DnsHole::update_loop() {
+  unsigned failures = 0;
   for (;;) {
     update_state_.store(1); report_requested_.store(true);
     bool ok = update_once();
     update_state_.store(ok ? 0 : 2); report_requested_.store(true);
-    if (!ok) ESP_LOGW(TAG, "List update failed; retrying in one minute");
-    unsigned seconds = ok ? 3600 : 60;
+    failures = ok ? 0 : (failures < 7 ? failures + 1 : 7);
+    unsigned ceiling = ok ? 3960 : (60U << (failures - 1));
+    if (!ok && ceiling > 3600) ceiling = 3600;
+    unsigned floor = ok ? 3240 : ceiling / 2;
+    unsigned seconds = floor + esp_random() % (ceiling - floor + 1);
+    if (!ok) ESP_LOGW(TAG, "List update failed; retrying in %u seconds", seconds);
     while (seconds--) {
       if (update_requested_.exchange(false)) break;
       vTaskDelay(pdMS_TO_TICKS(1000));
@@ -173,6 +222,8 @@ bool DnsHole::update_once() {
   cJSON *url_item = cJSON_GetObjectItemCaseSensitive(json, "url");
   cJSON *hash_item = cJSON_GetObjectItemCaseSensitive(json, "sha256");
   cJSON *time_item = cJSON_GetObjectItemCaseSensitive(json, "served_at");
+  cJSON *sequence_item = cJSON_GetObjectItemCaseSensitive(json, "sequence");
+  cJSON *signature_item = cJSON_GetObjectItemCaseSensitive(json, "signature");
   uint64_t served_at = 0;
   bool valid_time = cJSON_IsNumber(time_item) && std::isfinite(time_item->valuedouble) &&
       time_item->valuedouble >= 946684800 && time_item->valuedouble <= 253402300000.0 &&
@@ -183,6 +234,18 @@ bool DnsHole::update_once() {
        number(json, "count", count) && count <= MAX_COUNT && cJSON_IsString(url_item) &&
        url_item->valuestring && strlen(url_item->valuestring) < sizeof(url) && cJSON_IsString(hash_item) &&
        parse_digest(hash_item->valuestring, expected) && valid_time;
+  ok = ok && cJSON_IsNumber(sequence_item) && std::isfinite(sequence_item->valuedouble) &&
+      sequence_item->valuedouble >= 1 && sequence_item->valuedouble <= 9007199254740991.0 &&
+      std::floor(sequence_item->valuedouble) == sequence_item->valuedouble && cJSON_IsString(signature_item);
+  if (ok) {
+    uint64_t sequence = static_cast<uint64_t>(sequence_item->valuedouble);
+    char payload[512];
+    int written = snprintf(payload, sizeof(payload), "DNSHOLE-MANIFEST-1\n%llu\n%u\n%u\n%u\n%s\n%s\n",
+        static_cast<unsigned long long>(sequence), static_cast<unsigned>(format), static_cast<unsigned>(size),
+        static_cast<unsigned>(count), hash_item->valuestring, url_item->valuestring);
+    ok = written > 0 && static_cast<size_t>(written) < sizeof(payload) &&
+         verify_manifest(publisher_public_key_, signature_item->valuestring, payload, sequence);
+  }
   if (ok) strcpy(url, url_item->valuestring);
   cJSON_Delete(json);
   if (!ok) return false;

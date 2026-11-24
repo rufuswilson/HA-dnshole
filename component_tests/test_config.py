@@ -30,6 +30,19 @@ class ConfigTest(unittest.TestCase):
         self.assertIn("    update: 18080", changed.stdout)
         self.assertIn("    reporting: 18081", changed.stdout)
 
+    def test_rejects_missing_or_malformed_publisher_key(self):
+        root = Path(__file__).resolve().parent
+        fixture = (root / "validate.yaml").read_text(encoding="utf-8")
+        key_line = next(line for line in fixture.splitlines(keepends=True) if "publisher_public_key:" in line)
+        fixture = fixture.replace("path: ../components", "path: " + (root.parent / "components").as_posix())
+        for value in ("", '  publisher_public_key: "deadbeef"\n'):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                config = Path(tmp) / "config.yaml"
+                config.write_text(fixture.replace(key_line, value), encoding="utf-8")
+                result = subprocess.run([sys.executable, "-m", "esphome", "config", str(config)], capture_output=True, text=True, encoding="utf-8")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("publisher_public_key", result.stdout + result.stderr)
+
     def test_rejects_invalid_refresh_and_flat_ports(self):
         for ports in ("  ports:\n    refresh: 53\n", "  reporting: 8080\n"):
             result = self.validate(ports)

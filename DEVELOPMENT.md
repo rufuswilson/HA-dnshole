@@ -9,6 +9,7 @@ The generator publishes and restores format 2, documented in [BLOCKLIST_FORMAT.m
 Run the app tests with:
 
 ```sh
+python -m pip install cryptography==46.0.7
 python -m unittest discover -s app/tests -v
 ```
 
@@ -33,4 +34,10 @@ The weekly catalog workflow checks HaGeZi for additions and missing files, then 
 
 ## Release work
 
-Before release, review the origin and licensing of project and third-party material, choose a license for this project, test the app on supported Supervisor versions and architectures, and test interrupted and corrupted transfers, restart, DNS behavior, and backup/restore with the component. The current implementation has no publication history UI, backoff/jitter, or automated blob cleanup. SHA-256 does not authenticate the publisher.
+Before release, test the app on supported Supervisor versions and architectures, and test interrupted and corrupted transfers, restart, DNS behavior, signed update verification, replay protection, and backup/restore with the component. Project code use is governed by [LICENSE](LICENSE). Reports and refresh requests remain unauthenticated.
+
+### Rights review (24 November 2026)
+
+The project distributes source code, not prebuilt app images, firmware, blocklists, or preloaded devices. Users build the app and firmware and generate lists for their own devices. Third-party dependencies and lists remain subject to their own terms; the project code license does not replace them. The app uses Python and an Alpine-based image; the component uses ESPHome, ESP-IDF, and their dependencies. The preset catalog references HaGeZi lists, which its publisher describes as GPL-3.0. Custom sources can have different terms. See the [README](README.md), [ESPHome license](https://github.com/esphome/esphome/blob/dev/LICENSE), and [HaGeZi licensing statement](https://github.com/hagezi/dns-blocklists#license).
+
+The network-node artwork in `app/icon.svg`, its rendered PNG icon and logo, and the corresponding dashboard brand mark were created for this project and are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The `mdi:shield-check` identifier uses Home Assistant's separate icon system.

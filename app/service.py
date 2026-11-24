@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from datetime import datetime, timezone
 import re
+import random
 import secrets
 import socket
 import ssl
@@ -17,8 +18,49 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from catalog import CATALOGS
 import blocklist_format
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 MIN_COUNT = 10000
+HISTORY_LIMIT = 50
+RETAIN_RECENT = 5
+BLOB_GRACE_SECONDS = 7 * 24 * 3600
+
+
+def retry_delay(failures, base=60, cap=3600):
+    """Equal jitter, bounded even after a long outage."""
+    ceiling = min(cap, base * 2 ** min(max(0, failures - 1), 16))
+    return random.uniform(ceiling / 2, ceiling)
+
+
+def manifest_payload(m):
+    return ("DNSHOLE-MANIFEST-1\n{sequence}\n{format}\n{size}\n{count}\n{sha256}\n{url}\n".format(**m)).encode("ascii")
+
+
+def signing_key(directory):
+    path = directory / "signing-key.pem"
+    try:
+        key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+    except FileNotFoundError:
+        manifest_path = directory / "manifest.json"
+        if manifest_path.exists():
+            try:
+                if "signature" in json.loads(manifest_path.read_text()):
+                    raise RuntimeError("Publisher signing key is missing; restore it from backup")
+            except (OSError, ValueError, TypeError):
+                raise RuntimeError("Cannot inspect existing manifest before creating publisher key") from None
+        key = ec.generate_private_key(ec.SECP256R1())
+        data = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP256R1):
+        raise ValueError("Invalid publisher signing key")
+    return key
+
 MAX_COUNT = 0xE00000 // 8
 MAX_DOWNLOAD = 32 * 1024 * 1024
 MAX_TOTAL_DOWNLOAD = 256 * 1024 * 1024
@@ -270,6 +312,8 @@ class Generator:
     def __init__(self, config, directory):
         self.config, self.directory = config, Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
+        self.signing_key = signing_key(self.directory)
+        self.public_key = self.signing_key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint).hex()
         self.lock = threading.Lock()
         self.settings = {"hagezi": config.get("hagezi", {}), "sources": config.get("sources", []), "allowlist": config.get("allowlist", [])}
         self.published_settings_digest = None
@@ -284,12 +328,37 @@ class Generator:
         self.source_results = []
         self.last_success = None
         self.manifest = None
+        self.history = []
         self.nodes = {}
         self.nodes_lock = threading.Lock()
         self.address_lock = threading.Lock()
         self.address_checked = 0
         self.address_status = {"url": None, "mode": "automatic", "error": None}
         self.restore()
+        try:
+            history = json.loads((self.directory / "history.json").read_text(encoding="utf-8"))
+            if isinstance(history, list):
+                self.history = [entry for entry in history if isinstance(entry, dict) and
+                                isinstance(entry.get("sha256"), str) and
+                                re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])][-HISTORY_LIMIT:]
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def cleanup_blobs(self):
+        """Call with the publication lock held; never delete an active artifact."""
+        recent = self.config.get("retain_publications", RETAIN_RECENT)
+        protected = {entry["sha256"] for entry in self.history[-recent:]}
+        if self.manifest:
+            protected.add(self.manifest["sha256"])
+        cutoff = time.time() - BLOB_GRACE_SECONDS
+        for path in self.directory.glob("*.bin"):
+            if not re.fullmatch(r"[0-9a-f]{64}\.bin", path.name) or path.stem in protected:
+                continue
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                continue
 
     def advertised_address(self, force=False):
         with self.address_lock:
@@ -319,7 +388,7 @@ class Generator:
         self.lock.release()
 
     def record_node(self, report, peer=None):
-        if not isinstance(report, dict) or not {"node", "partitions", "dns_port", "firmware", "list_sha256", "update_state"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state", "dns_port", "firmware"}:
+        if not isinstance(report, dict) or not {"node", "partitions", "dns_port", "firmware", "list_sha256", "update_state"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state", "dns_port", "firmware", "list_storage"}:
             raise ValueError("invalid node report")
         dns_port = report.get("dns_port")
         if type(dns_port) is not int or not 1 <= dns_port <= 65535:
@@ -371,6 +440,15 @@ class Generator:
                         0 < firmware["size"] <= p["size"] for p in clean)):
                 raise ValueError("invalid firmware image")
             firmware = dict(firmware)
+        list_storage = report.get("list_storage")
+        if list_storage is not None:
+            if (not isinstance(list_storage, dict) or set(list_storage) != {"offset", "size"} or
+                any(type(list_storage[k]) is not int for k in ("offset", "size")) or
+                not any(p["type"] == 1 and p["name"].startswith("dnshole") and
+                        p["offset"] == list_storage["offset"] and 0 < list_storage["size"] <= p["size"]
+                        for p in clean)):
+                raise ValueError("invalid list storage")
+            list_storage = dict(list_storage)
         with self.nodes_lock:
             if node not in self.nodes and len(self.nodes) >= 64:
                 raise ValueError("node report limit reached")
@@ -380,7 +458,8 @@ class Generator:
                                 "dns_endpoint": (str(address), dns_port) if address else None,
                                 "refresh_endpoint": (str(address), refresh_port, refresh_token) if address and refresh_port else None,
                                 "update_supported": bool(report.get("can_update", False)),
-                                "list_sha256": digest, "update_state": update_state, "firmware": firmware}
+                                "list_sha256": digest, "update_state": update_state, "firmware": firmware,
+                                "list_storage": list_storage}
 
     def node_status(self):
         now = time.monotonic()
@@ -476,6 +555,10 @@ class Generator:
                 raise ValueError("invalid artifact")
             if type(m["format"]) is not int or m["format"] != 2:
                 raise ValueError("unsupported format")
+            if "signature" in m:
+                if type(m.get("sequence")) is not int or not 1 <= m["sequence"] <= 9007199254740991:
+                    raise ValueError("invalid publication sequence")
+                self.signing_key.public_key().verify(bytes.fromhex(m["signature"]), manifest_payload(m), ec.ECDSA(hashes.SHA256()))
             if sum(1 for _ in blocklist_format.decode(data, normalize)) != m["count"]:
                 raise ValueError("invalid domain count")
             self.manifest = m
@@ -488,7 +571,7 @@ class Generator:
                         self.source_results = saved["sources"]
             except (OSError, ValueError, TypeError, AttributeError):
                 pass
-        except (OSError, ValueError, KeyError, TypeError, struct.error):
+        except (OSError, ValueError, KeyError, TypeError, struct.error, InvalidSignature):
             self.error = "No validated artifact available"
 
     def refresh(self, lock_held=False):
@@ -534,7 +617,23 @@ class Generator:
             digest = hashlib.sha256(blob).hexdigest()
             url = address["url"] + "/blobs/" + digest + ".bin"
             m = {"format": 2, "version": digest[:24], "url": url, "size": len(blob), "count": len(domains), "sha256": digest}
+            try:
+                sequence = int((self.directory / "sequence.txt").read_text()) + 1
+            except FileNotFoundError:
+                if self.manifest and "signature" in self.manifest:
+                    raise ValueError("Publication sequence is missing; restore it from backup")
+                sequence = 1
+            if self.manifest and "sequence" in self.manifest and sequence <= self.manifest["sequence"]:
+                raise ValueError("Publication sequence moved backwards; restore a current backup")
+            if not 1 <= sequence <= 9007199254740991:
+                raise ValueError("Invalid publication sequence")
+            atomic_write(self.directory / "sequence.txt", str(sequence).encode())
+            m["sequence"] = sequence
+            m["signature"] = self.signing_key.sign(manifest_payload(m), ec.ECDSA(hashes.SHA256())).hex()
             atomic_write(self.directory / (digest + ".bin"), blob)
+            # Start the grace period when the previous manifest stops being served.
+            if self.manifest and self.manifest["sha256"] != digest:
+                os.utime(self.directory / (self.manifest["sha256"] + ".bin"), None)
             atomic_write(self.directory / "manifest.json", json.dumps(m).encode())
             self.manifest = m
             self.error = "; ".join(warnings)
@@ -544,8 +643,11 @@ class Generator:
             self.published_settings_digest = settings_digest(settings)
             try:
                 atomic_write(self.directory / "dashboard.json", json.dumps({"sha256": digest, "last_success": self.last_success, "sources": results, "settings_digest": self.published_settings_digest}).encode())
+                self.history = (self.history + [{"sha256": digest, "time": self.last_success, "size": len(blob), "count": len(domains), "sources": results}])[-HISTORY_LIMIT:]
+                atomic_write(self.directory / "history.json", json.dumps(self.history).encode())
             except OSError:
                 self.error = "; ".join(filter(None, [self.error, "Could not save dashboard history"]))
+            self.cleanup_blobs()
             return True
         except Exception as exc:
             self.error = str(exc)
@@ -579,7 +681,7 @@ def handler(generator, admin=False):
             if admin and self.path.split("?")[0].endswith("/settings"):
                 return self.send(200, json.dumps({"settings": generator.settings, "catalog": CATALOGS["hagezi"]}).encode(), "application/json")
             if admin and self.path.split("?")[0].endswith("/status"):
-                status = {"manifest": generator.manifest, "error": generator.error, "refreshing": generator.lock.locked(), "last_success": generator.last_success, "sources": generator.source_results, "nodes": generator.node_status(), "settings_published": (generator.published_settings_digest == settings_digest(generator.settings)) if generator.published_settings_digest else None, "advertised_address": generator.advertised_address()}
+                status = {"manifest": generator.manifest, "public_key": generator.public_key, "error": generator.error, "refreshing": generator.lock.locked(), "last_success": generator.last_success, "sources": generator.source_results, "history": generator.history, "nodes": generator.node_status(), "settings_published": (generator.published_settings_digest == settings_digest(generator.settings)) if generator.published_settings_digest else None, "advertised_address": generator.advertised_address()}
                 return self.send(200, json.dumps(status).encode(), "application/json")
             if admin:
                 return self.send(200, Path(__file__).with_name("dashboard.html").read_bytes(), "text/html; charset=utf-8")
@@ -697,12 +799,20 @@ def create_lan_servers(generator, host="0.0.0.0", ports=(8080, 8081)):
 def main():
     with open(os.environ.get("OPTIONS_PATH", "/data/options.json"), encoding="utf-8") as f:
         config = json.load(f)
-    config = {key: config[key] for key in ("advertised_url", "allow_private_sources", "refresh_hours") if key in config}
+    config = {key: config[key] for key in ("advertised_url", "allow_private_sources", "refresh_hours", "retain_publications") if key in config}
     generator = Generator(config, os.environ.get("DATA_PATH", "/data/artifacts"))
     def scheduler():
+        failures = 0
         while True:
-            generator.refresh()
-            time.sleep(max(1, int(config.get("refresh_hours", 24))) * 3600)
+            ok = generator.refresh()
+            if generator.lock.acquire(blocking=False):
+                try:
+                    generator.cleanup_blobs()
+                finally:
+                    generator.lock.release()
+            failures = 0 if ok else failures + 1
+            interval = max(1, int(config.get("refresh_hours", 24))) * 3600
+            time.sleep(random.uniform(interval * 0.9, interval * 1.1) if ok else retry_delay(failures, cap=min(interval, 3600)))
     threading.Thread(target=scheduler, daemon=True).start()
     for server in create_lan_servers(generator):
         threading.Thread(target=server.serve_forever, daemon=True).start()

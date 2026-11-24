@@ -42,6 +42,7 @@ class DnsHole : public Component {
   void add_upstream(uint32_t ip) { if (upstream_count_ < 4) upstream_[upstream_count_++] = ip; }
   void set_port(uint16_t port) { port_ = port; }
   void set_reporting(uint32_t host, uint16_t port);
+  void set_publisher_public_key(const char *key) { publisher_public_key_ = key; }
   void set_report_listen_port(uint16_t port) { report_listen_port_ = port; }
   void set_update_url(const char *url) { update_url_ = url; }
   void set_dns_status(binary_sensor::BinarySensor *s) { dns_status_ = s; }
@@ -97,6 +98,7 @@ class DnsHole : public Component {
   size_t upstream_count_{0};
   uint16_t port_{53};
   uint32_t report_host_{0};
+  const char *publisher_public_key_{nullptr};
   uint16_t report_port_{8080};
   uint16_t report_listen_port_{5354};
   bool report_listening_{false};

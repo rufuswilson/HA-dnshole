@@ -1,5 +1,5 @@
 name: DNSHole Dashboard
-version: "0.5.6"
+version: "0.6.0"
 slug: dnshole_dashboard
 description: Generate domain blocklists for DNSHole nodes
 arch:
@@ -22,8 +22,10 @@ ports_description:
 options:
   advertised_url: "auto"
   refresh_hours: 24
+  retain_publications: 5
   allow_private_sources: false
 schema:
   advertised_url: str
   refresh_hours: int(1,168)
+  retain_publications: int(1,50)
   allow_private_sources: bool
