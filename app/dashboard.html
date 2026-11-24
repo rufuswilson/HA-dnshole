@@ -125,6 +125,10 @@
     <div class="metric"><p class="metric-label">Binary size</p><div class="metric-value" id="size">&#8212;</div></div>
     <div class="metric"><p class="metric-label">Last successful refresh</p><div class="metric-value time" id="updated">&#8212;</div></div>
   </section>
+  <section class="card" style="padding:18px 20px; margin-bottom:28px" aria-label="Distribution address">
+    <h2>Distribution address</h2><p id="advertised-address" class="caption" role="status">Checking address&#8230;</p>
+    <p class="caption">Your devices must be able to reach this address. The Home Assistant network setting controls the mapped port.</p>
+  </section>
   <section>
     <div class="section-heading"><h2>Devices</h2><div class="device-actions"><button class="theme device-refresh" id="refresh-devices" type="button">Refresh device list</button><button class="theme device-refresh" id="update-devices" type="button">Update all</button></div></div>
     <ul class="device-list" id="nodes"></ul><p class="card empty" id="nodes-empty">No device reports received yet.</p>
@@ -201,6 +205,11 @@
   }
   function render(data) {
     const m = data.manifest;
+    const address = data.advertised_address;
+    if (address) {
+      const label = address.mode === 'override' ? 'Manual override' : 'Automatically detected';
+      $('advertised-address').textContent = address.error ? label + ': ' + address.error : label + ': ' + address.url + (m && !m.url.startsWith(address.url + '/blobs/') ? ' (will be used on the next successful refresh)' : '');
+    }
     running = !!data.refreshing;
     let state = 'ready', title = 'List ready', description = 'A validated blocklist is available to your nodes.', icon = '\u2713';
     if (running) { state = 'loading'; title = 'Refreshing blocklist'; description = m ? 'The current list remains available while the new one is built.' : 'Fetching sources and building your first list.'; icon = '\u21bb'; }

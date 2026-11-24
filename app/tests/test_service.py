@@ -16,6 +16,57 @@ from catalog import CATALOGS, HAGEZI
 
 
 class ContractTests(unittest.TestCase):
+    def test_detect_address_and_port_and_override(self):
+        network = {"interfaces": [{"primary": True, "enabled": True, "connected": True, "ipv4": {"address": ["192.168.5.9/24"]}},
+                                  {"primary": False, "enabled": True, "connected": True, "ipv4": {"address": ["10.0.0.1/24"]}}]}
+        app = {"network": {"8080/tcp": 9123}}
+        with patch.object(service, "supervisor_data", side_effect=lambda path: network if path == "/network/info" else app) as call:
+            self.assertEqual(service.resolve_advertised_url({}), ("http://192.168.5.9:9123", "automatic"))
+            self.assertEqual(call.call_count, 2)
+            app["network"]["8080/tcp"] = None
+            with self.assertRaisesRegex(ValueError, "port mapping"):
+                service.resolve_advertised_url({})
+            app["network"]["8080/tcp"] = 8080
+            network["interfaces"][0]["ipv4"]["address"].append("192.168.5.10/24")
+            with self.assertRaisesRegex(ValueError, "one usable IPv4"):
+                service.resolve_advertised_url({})
+        with patch.object(service, "supervisor_data", side_effect=AssertionError("override must not query Supervisor")):
+            self.assertEqual(service.resolve_advertised_url({"advertised_url": "http://dns.example:9999/"}), ("http://dns.example:9999", "override"))
+            for bad in ("https://example.com", "http://example.com:99999", "http://user@example.com", "http://example.com/path"):
+                with self.assertRaises(ValueError):
+                    service.resolve_advertised_url({"advertised_url": bad})
+
+    def test_automatic_address_changes_and_detection_failure_preserves_publication(self):
+        config = {"advertised_url": "auto", "sources": [{"url": "https://example.com", "required": True}]}
+        lines = [f"d{i}.example.com" for i in range(10000)]
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator(config, tmp)
+            with patch.object(service, "fetch", return_value=lines), patch.object(service, "resolve_advertised_url") as resolve:
+                resolve.return_value = ("http://192.168.1.2:8080", "automatic")
+                self.assertTrue(g.refresh(), g.error)
+                resolve.return_value = ("http://192.168.1.3:9999", "automatic")
+                self.assertTrue(g.refresh(), g.error)
+                self.assertTrue(g.manifest["url"].startswith("http://192.168.1.3:9999/blobs/"))
+                previous = g.manifest
+                resolve.side_effect = ValueError("detection failed")
+                self.assertFalse(g.refresh())
+                self.assertEqual(g.error, "detection failed")
+                self.assertEqual(g.advertised_address()["error"], "detection failed")
+                self.assertEqual(g.manifest, previous)
+                self.assertEqual(json.loads((Path(tmp) / "manifest.json").read_text()), previous)
+
+    def test_supervisor_authentication_and_invalid_responses(self):
+        response = Mock(status=200)
+        response.read.return_value = json.dumps({"result": "ok", "data": {"network": {"8080/tcp": 9999}}}).encode()
+        conn = Mock()
+        conn.getresponse.return_value = response
+        with patch.dict(service.os.environ, {"SUPERVISOR_TOKEN": "test-token"}), patch.object(service.http.client, "HTTPConnection", return_value=conn):
+            self.assertEqual(service.supervisor_data("/addons/self/info")["network"]["8080/tcp"], 9999)
+            conn.request.assert_called_once_with("GET", "/addons/self/info", headers={"Authorization": "Bearer test-token"})
+            response.status = 403
+            with self.assertRaisesRegex(ValueError, "Supervisor"):
+                service.supervisor_data("/network/info")
+
     def test_client_disconnect_during_response(self):
         handler_class = service.handler(None)
         for stage in ("headers", "body"):

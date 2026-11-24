@@ -1,6 +1,7 @@
 configuration:
   advertised_url:
-    name: Advertised URL
+    name: Advertised URL override
+    description: Use auto to detect the host address and mapped port, or enter an HTTP origin reachable by your devices.
   refresh_hours:
     name: Refresh interval (hours)
   allow_private_sources:

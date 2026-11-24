@@ -1,5 +1,5 @@
 name: ESP-Hole Blocklist Generator
-version: "0.5.0"
+version: "0.5.1"
 slug: esp_hole_generator
 description: Generate domain blocklists for ESP-Hole nodes
 arch:
@@ -9,6 +9,7 @@ arch:
 startup: services
 boot: auto
 init: false
+hassio_api: true
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:shield-check
@@ -17,7 +18,7 @@ ports:
 ports_description:
   8080/tcp: Unauthenticated blocklist distribution (trusted LAN only)
 options:
-  advertised_url: "http://192.168.1.2:8080"
+  advertised_url: "auto"
   refresh_hours: 24
   allow_private_sources: false
 schema:

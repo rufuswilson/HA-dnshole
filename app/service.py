@@ -145,6 +145,77 @@ def validate_settings(settings):
 def settings_digest(settings):
     return hashlib.sha256(json.dumps(settings, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
+
+def supervisor_data(path):
+    token = os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        raise ValueError("Supervisor token is unavailable")
+    conn = http.client.HTTPConnection("supervisor", timeout=3)
+    try:
+        conn.request("GET", path, headers={"Authorization": "Bearer " + token})
+        response = conn.getresponse()
+        data = response.read(1024 * 1024 + 1)
+        if response.status != 200 or len(data) > 1024 * 1024:
+            raise ValueError("Supervisor request failed")
+        result = json.loads(data)
+        if not isinstance(result, dict) or result.get("result") != "ok" or not isinstance(result.get("data"), dict):
+            raise ValueError("Invalid Supervisor response")
+        return result["data"]
+    except (OSError, http.client.HTTPException, UnicodeError, ValueError, RecursionError) as exc:
+        raise ValueError("Could not read network configuration from Supervisor") from exc
+    finally:
+        conn.close()
+
+
+def validate_advertised_url(value):
+    if not isinstance(value, str):
+        raise ValueError("Advertised URL must be a short HTTP origin")
+    base = value.rstrip("/")
+    try:
+        parts = urlsplit(base)
+        port = parts.port
+        if (parts.scheme != "http" or not parts.hostname or parts.username or parts.password or
+                parts.path or parts.query or parts.fragment or any(c.isspace() for c in base) or
+                (port is not None and not 1 <= port <= 65535) or len(base + "/blobs/" + "a" * 64 + ".bin") >= 256):
+            raise ValueError()
+    except ValueError:
+        raise ValueError("Advertised URL must be a short HTTP origin") from None
+    return base
+
+
+def resolve_advertised_url(config):
+    override = config.get("advertised_url", "auto")
+    if override != "auto":
+        return validate_advertised_url(override), "override"
+    network = supervisor_data("/network/info")
+    app = supervisor_data("/addons/self/info")
+    mapping = app.get("network")
+    port = mapping.get("8080/tcp") if isinstance(mapping, dict) else None
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("The distribution port mapping is disabled or unavailable in Home Assistant")
+    interfaces = network.get("interfaces")
+    if not isinstance(interfaces, list):
+        raise ValueError("Supervisor did not provide network interfaces")
+    candidates = []
+    for interface in interfaces:
+        if not isinstance(interface, dict) or interface.get("primary") is not True or interface.get("connected") is not True or interface.get("enabled") is not True:
+            continue
+        ipv4 = interface.get("ipv4")
+        addresses = ipv4.get("address") if isinstance(ipv4, dict) else None
+        if not isinstance(addresses, list):
+            continue
+        for value in addresses:
+            try:
+                ip = ipaddress.ip_interface(value).ip
+                if ip.version == 4 and not (ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved):
+                    candidates.append(str(ip))
+            except (ValueError, TypeError):
+                continue
+    candidates = list(dict.fromkeys(candidates))
+    if len(candidates) != 1:
+        raise ValueError("Could not identify one usable IPv4 address on the primary interface; set an advertised URL override")
+    return validate_advertised_url(f"http://{candidates[0]}:{port}"), "automatic"
+
 def fetch(url, allow_private):
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.fragment:
@@ -215,7 +286,22 @@ class Generator:
         self.manifest = None
         self.nodes = {}
         self.nodes_lock = threading.Lock()
+        self.address_lock = threading.Lock()
+        self.address_checked = 0
+        self.address_status = {"url": None, "mode": "automatic", "error": None}
         self.restore()
+
+    def advertised_address(self, force=False):
+        with self.address_lock:
+            if force or not self.address_checked or time.monotonic() - self.address_checked >= 30:
+                mode = "automatic" if self.config.get("advertised_url", "auto") == "auto" else "override"
+                try:
+                    url, mode = resolve_advertised_url(self.config)
+                    self.address_status = {"url": url, "mode": mode, "error": None}
+                except ValueError as exc:
+                    self.address_status = {"url": None, "mode": mode, "error": str(exc)}
+                self.address_checked = time.monotonic()
+            return dict(self.address_status)
 
     def save_settings(self, settings, start_refresh=False):
         clean = validate_settings(settings)
@@ -400,6 +486,9 @@ class Generator:
             sources = configured_sources(settings)
             if not sources or len(sources) > 100 or not any(s.get("required") for s in sources):
                 raise ValueError("configure at least one required source")
+            address = self.advertised_address(force=True)
+            if address["error"]:
+                raise ValueError(address["error"])
             domains, warnings, statuses, results = set(), [], [], []
             allowed = {normalize(x) for x in settings.get("allowlist", [])}
             total = 0
@@ -430,11 +519,7 @@ class Generator:
             if sum(1 for _ in blocklist_format.decode(blob, normalize)) != len(domains):
                 raise ValueError("artifact self-test failed")
             digest = hashlib.sha256(blob).hexdigest()
-            base = self.config["advertised_url"].rstrip("/")
-            url = base + "/blobs/" + digest + ".bin"
-            parts = urlsplit(base)
-            if parts.scheme != "http" or not parts.hostname or parts.username or parts.password or parts.path or parts.query or parts.fragment or len(url) >= 256:
-                raise ValueError("advertised_url must be a short HTTP origin")
+            url = address["url"] + "/blobs/" + digest + ".bin"
             m = {"format": 2, "version": digest[:24], "url": url, "size": len(blob), "count": len(domains), "sha256": digest}
             atomic_write(self.directory / (digest + ".bin"), blob)
             atomic_write(self.directory / "manifest.json", json.dumps(m).encode())
@@ -481,7 +566,7 @@ def handler(generator, admin=False):
             if admin and self.path.split("?")[0].endswith("/settings"):
                 return self.send(200, json.dumps({"settings": generator.settings, "catalog": CATALOGS["hagezi"]}).encode(), "application/json")
             if admin and self.path.split("?")[0].endswith("/status"):
-                status = {"manifest": generator.manifest, "error": generator.error, "refreshing": generator.lock.locked(), "last_success": generator.last_success, "sources": generator.source_results, "nodes": generator.node_status(), "settings_published": (generator.published_settings_digest == settings_digest(generator.settings)) if generator.published_settings_digest else None}
+                status = {"manifest": generator.manifest, "error": generator.error, "refreshing": generator.lock.locked(), "last_success": generator.last_success, "sources": generator.source_results, "nodes": generator.node_status(), "settings_published": (generator.published_settings_digest == settings_digest(generator.settings)) if generator.published_settings_digest else None, "advertised_address": generator.advertised_address()}
                 return self.send(200, json.dumps(status).encode(), "application/json")
             if admin:
                 return self.send(200, Path(__file__).with_name("dashboard.html").read_bytes(), "text/html; charset=utf-8")

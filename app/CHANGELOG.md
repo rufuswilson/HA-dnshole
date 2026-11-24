@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+
+- Automatically detect the host IPv4 address and mapped distribution port, with an advertised URL override for custom networks.
+- Show the detected or overridden address and any detection error in the dashboard.
+
 ## 0.5.0
 
 - Move HaGeZi selections, custom sources, and the allowlist to the dashboard. Existing app list settings are not imported.

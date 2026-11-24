@@ -33,12 +33,14 @@ vm.runInNewContext(script, context);
 (async () => {
   await new Promise(setImmediate); // Let the initial status request complete.
   assert.equal(requests.length, 1);
+  data.advertised_address = {mode:'automatic', url:'http://192.168.1.9:9123', error:null};
   const button = elements.get('refresh-devices');
   await button.listeners.click();
   assert.equal(requests.length, 3);
   assert.equal(requests[1].url, '/ingress/token/refresh-devices');
   assert.equal(requests[1].options.method, 'POST');
   assert.equal(requests[2].url, '/ingress/token/status');
+  assert.equal(elements.get('advertised-address').textContent, 'Automatically detected: http://192.168.1.9:9123');
   assert.equal(elements.get('device-refresh-status').textContent, 'Requested a report from 1 device(s); 1 do not support this request.');
   assert.equal(button.disabled, false);
   await elements.get('update-devices').listeners.click();
