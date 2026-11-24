@@ -36,11 +36,21 @@ The smoke test creates temporary containers and a private network, checks public
 
 ## Catalog maintenance
 
-The weekly catalog workflow checks HaGeZi for additions and missing files, then proposes changes in a pull request. New compatible-looking standalone lists are added disabled and require review; ambiguous group variants, exception lists, and oversized files are listed in `app/catalog_review.json` for manual classification. A maintainer reviews the proposal and bumps the app version and changelog. New choices reach the dashboard through an app update.
+The weekly catalog workflow checks HaGeZi for additions and missing files, then proposes changes in a pull request to `development`. New compatible-looking standalone lists are added disabled and require review; ambiguous group variants, exception lists, and oversized files are listed in `app/catalog_review.json` for manual classification. A maintainer reviews the proposal and records the changes in the next app release and changelog. New choices reach the dashboard through an app update.
 
 ## Release work
 
-When releasing a component change, update `COMPONENT_VERSION` in `components/dnshole/dnshole.h` and `LATEST_COMPONENT_VERSION` in `app/service.py` together. The app tests detect mismatches. The dashboard can only advertise component upgrades known to its own release.
+Keep `stable` as the default branch for released versions and use `development` to integrate changes. Make short-lived feature or fix branches from `development` and merge them into `development` through pull requests. Automated tests run throughout development; increment release versions when preparing a release, not for each feature pull request.
+
+To prepare a release, update the changelog and app `version` in `app/config.yaml` for shipped app changes. For every component change, also increase `COMPONENT_VERSION` in `components/dnshole/dnshole.h`, set `LATEST_COMPONENT_VERSION` in `app/service.py` to match, and increase the app version. The app tests detect component/dashboard version mismatches. App-only changes do not require a component version increase. Document both versions and any migration steps in the release notes.
+
+Test the release candidate, then open a pull request from `development` to `stable` for review and merge it only when ready. Protect `stable` with pull requests and required checks. Prefer a merge commit for release pull requests to keep the shared branch history; after a squash merge, synchronize `stable` back into `development` before the next release. For an urgent fix, branch from `stable`, release the fix through a pull request, then merge or cherry-pick it into `development` as well.
+
+CI compares pull requests targeting the default branch with their base and pushes to the default branch with their previous revision. Changes to distributed app files require a higher app version; component Python, C++ and header changes require a higher component version. Updating the dashboard's component-version constant is a distributed app change and therefore requires an app version bump too. Versions use numeric `MAJOR.MINOR.PATCH` ordering. App tests, changelogs, catalog-maintenance tools, and component documentation do not by themselves require a bump. Version-only edits do not themselves trigger a bump. Pull requests targeting `development` do not run the release version comparison. New default-branch pushes without a previous revision and manual workflow runs skip it.
+
+After all release checks pass on a push to the default branch, CI creates an annotated `vMAJOR.MINOR.PATCH` tag on that push's commit if the app version increased since the previous revision. An existing tag is accepted only if it already points to that commit; CI never moves it. Tagging requires GitHub Actions to have permission to write repository contents. Pull requests, manual runs, and pushes that do not increase the app version do not create tags. This creates a Git tag, not a GitHub Release, and does not replace the hardware and Supervisor checks below.
+
+After tagging, publish a GitHub Release with the tested app and component versions, release notes, supported environments and any upgrade steps. Users who need reproducible ESPHome builds can use the release tag as the external component's Git ref instead of the moving `stable` branch.
 
 Before release, test the app on supported Supervisor versions and architectures, and test interrupted and corrupted transfers, restart, DNS behavior, signed update verification, replay protection, and backup/restore with the component. Project code use is governed by [LICENSE](LICENSE). Reports and refresh requests remain unauthenticated.
 

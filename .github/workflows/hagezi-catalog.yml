@@ -11,6 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: development
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -30,4 +32,4 @@ jobs:
           git add app/discovered_hagezi.json app/catalog_review.json
           git commit -m "Propose HaGeZi catalog updates"
           git push origin HEAD
-          gh pr create --title "Review HaGeZi catalog changes" --body "Review new disabled lists, URLs, sizes, classifications and missing files. Update groups as needed and bump the app version and changelog before merging."
+          gh pr create --base development --title "Review HaGeZi catalog changes" --body "Review new disabled lists, URLs, sizes, classifications and missing files. Update groups as needed and include the changes in the next app release."

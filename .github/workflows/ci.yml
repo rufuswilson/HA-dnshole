@@ -9,6 +9,23 @@ permissions:
   contents: read
 
 jobs:
+  versions:
+    name: Release version changes
+    if: (github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch) || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.before != '0000000000000000000000000000000000000000')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check release versions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python tools/check_release_versions.py "$BASE_SHA" "$HEAD_SHA"
+
   app:
     name: App and dashboard
     runs-on: ubuntu-latest
@@ -22,6 +39,7 @@ jobs:
           node-version: "22"
       - run: python -m pip install cryptography==46.0.7
       - run: python -m unittest discover -s app/tests -v
+      - run: python -m unittest discover -s tools/tests -v
       - run: node app/tests/dashboard_test.js
       - name: Build app image
         run: docker build -t dnshole-ha-test:local app
@@ -57,3 +75,50 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -pthread components/dnshole/core.cpp components/dnshole/dns_tcp.cpp component_tests/dns_tcp_test.cpp -o /tmp/dnshole-dns-tcp-test
           /tmp/dnshole-dns-tcp-test
+
+  tag-app-release:
+    name: Tag release
+    needs: [versions, app, esphome, component]
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.before != '0000000000000000000000000000000000000000'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Determine whether the app version increased
+        id: app_version
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from tools.check_release_versions import app_release_tag
+
+          tag = app_release_tag(os.environ["BASE_SHA"], os.environ["HEAD_SHA"])
+          if tag:
+              print("tag=" + tag)
+          PY
+      - name: Create and push annotated tag
+        if: steps.app_version.outputs.tag != ''
+        env:
+          TAG: ${{ steps.app_version.outputs.tag }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            if [ "$(git rev-list -n 1 "refs/tags/$TAG")" = "$HEAD_SHA" ]; then
+              echo "$TAG already points to this commit."
+              exit 0
+            fi
+            echo "::error::Tag $TAG already exists on another commit; refusing to move it."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" "$HEAD_SHA" -m "DNShole release ${TAG#v}"
+          git push origin "refs/tags/$TAG"
