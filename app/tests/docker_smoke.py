@@ -56,7 +56,7 @@ def main():
             blob = wait_for(distribution + "/blobs/" + manifest["sha256"] + ".bin")
             assert manifest["format"] == 2 and manifest["count"] == 10000 and manifest["size"] == len(blob)
             assert hashlib.sha256(blob).hexdigest() == manifest["sha256"]
-            report = json.dumps({"node": "smoke-test", "dns_port": 53, "partitions": []}).encode()
+            report = json.dumps({"node": "smoke-test", "firmware": None, "dns_port": 53, "partitions": []}).encode()
             request = urllib.request.Request(f"http://127.0.0.1:{ports[8081]}/node-report", data=report, method="POST")
             with urllib.request.urlopen(request, timeout=2) as response:
                 assert response.status == 204

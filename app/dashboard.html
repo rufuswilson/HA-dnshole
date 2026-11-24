@@ -280,6 +280,17 @@
       updateIcon.append(symbol);
       updateIcon.addEventListener('click', () => { updateIcon.disabled = true; updateIcon.dataset.state = 'updating'; setUpdateSymbol(symbol, 'updating'); return updateDevice(node.node, node.last_seen); });
       indicators.append(fitIcon, updateIcon); header.append(name, indicators); row.append(header);
+      if (node.firmware) {
+        const partition = node.partitions.find(p => p.type === 0 && p.offset === node.firmware.offset);
+        if (partition) {
+          const usage = document.createElement('div');
+          const percent = (100 * node.firmware.size / partition.size).toLocaleString(undefined, {maximumFractionDigits: 1});
+          usage.textContent = (node.stale ? 'Last reported firmware usage: ' : 'Firmware usage: ') + percent + '%';
+          usage.title = Number(node.firmware.size).toLocaleString() + ' / ' + Number(partition.size).toLocaleString() +
+            ' bytes (' + partition.name + '). ESP-IDF image length; secure boot signature data and padding may be additional. This is not an OTA fit check.';
+          row.append(usage);
+        }
+      }
       if (Array.isArray(node.partitions) && node.partitions.length) {
         const details = document.createElement('details'); details.dataset.node = node.node; details.open = expanded.has(node.node);
         const summary = document.createElement('summary'); summary.textContent = 'Partition table';

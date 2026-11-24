@@ -54,7 +54,7 @@ vm.runInNewContext(script, context);
   assert.equal(elements.get('artifact-size').textContent, '16 bytes');
   data.manifest = {count: 1, size: 100, version: 'abc', sha256: 'a'.repeat(64), url: 'http://example/list'};
   data.nodes = [
-    {node: 'up-to-date', partitions: [{name: 'dnshole_a', size: 1024, offset: 4096}], list_version: 'a'.repeat(24), list_status: 'current', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
+    {node: 'up-to-date', partitions: [{name: 'ota_0', type: 0, size: 4096, offset: 65536}, {name: 'dnshole_a', size: 1024, offset: 4096}], firmware: {offset: 65536, size: 2048}, list_version: 'a'.repeat(24), list_status: 'current', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
     {node: 'old', partitions: [], list_version: 'b'.repeat(24), list_status: 'obsolete', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
     {node: 'unknown', partitions: [], list_version: null, list_status: 'unknown', last_seen: '2026-01-01T00:00:00Z'},
   ];
@@ -64,8 +64,10 @@ vm.runInNewContext(script, context);
   const versionBadge = row => indicators(row)[1];
   assert.equal(rows[0].className, 'card device-card');
   assert.equal(rows[0].children[0].children[0].textContent, 'up-to-date');
-  assert.equal(rows[0].children[1].children[0].textContent, 'Partition table');
-  assert.match(rows[0].children[2].textContent, /^Last seen /);
+  assert.equal(rows[0].children[1].textContent, 'Firmware usage: 50%');
+  assert.match(rows[0].children[1].title, /2,048 \/ 4,096 bytes \(ota_0\)/);
+  assert.equal(rows[0].children[2].children[0].textContent, 'Partition table');
+  assert.match(rows[0].children[3].textContent, /^Last seen /);
   assert.equal(indicators(rows[0]).length, 2);
   assert.match(indicators(rows[0])[0].title, /^Storage:/);
   assert.equal(indicators(rows[0])[0].children[0].textContent, '?');

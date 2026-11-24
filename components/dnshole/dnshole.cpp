@@ -4,6 +4,8 @@
 #include "esphome/core/application.h"
 #include "lwip/inet.h"
 #include "esp_random.h"
+#include "esp_ota_ops.h"
+#include "esp_image_format.h"
 #include <fcntl.h>
 #include <errno.h>
 #include <stdio.h>
@@ -170,6 +172,26 @@ bool DnsHole::send_report() {
   }
   if (static_cast<size_t>(used) + 2 >= sizeof(body)) return false;
   body[used++] = ']'; body[used] = 0;
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  bool firmware_reported = false;
+  if (running) {
+    const esp_partition_pos_t pos = {running->address, running->size};
+    esp_image_metadata_t metadata{};
+    if (esp_image_get_metadata(&pos, &metadata) == ESP_OK && metadata.image_len > 0 &&
+        metadata.image_len <= running->size) {
+      int n = snprintf(body + used, sizeof(body) - used,
+                       ",\"firmware\":{\"offset\":%lu,\"size\":%lu}",
+                       static_cast<unsigned long>(running->address), static_cast<unsigned long>(metadata.image_len));
+      if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
+      used += n;
+      firmware_reported = true;
+    }
+  }
+  if (!firmware_reported) {
+    int n = snprintf(body + used, sizeof(body) - used, ",\"firmware\":null");
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
+    used += n;
+  }
   if (static_cast<size_t>(used) + 1 >= sizeof(body)) return false;
   body[used++] = '}'; body[used] = 0;
   char header[192];

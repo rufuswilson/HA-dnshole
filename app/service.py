@@ -319,7 +319,7 @@ class Generator:
         self.lock.release()
 
     def record_node(self, report, peer=None):
-        if not isinstance(report, dict) or not {"node", "partitions", "dns_port"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state", "dns_port"}:
+        if not isinstance(report, dict) or not {"node", "partitions", "dns_port", "firmware"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state", "dns_port", "firmware"}:
             raise ValueError("invalid node report")
         dns_port = report.get("dns_port")
         if type(dns_port) is not int or not 1 <= dns_port <= 65535:
@@ -363,6 +363,14 @@ class Generator:
                 raise ValueError("invalid partition bounds")
             clean.append(dict(part))
             names.add(name)
+        firmware = report.get("firmware")
+        if firmware is not None:
+            if (not isinstance(firmware, dict) or set(firmware) != {"offset", "size"} or
+                any(type(firmware[k]) is not int for k in ("offset", "size")) or
+                not any(p["type"] == 0 and p["offset"] == firmware["offset"] and
+                        0 < firmware["size"] <= p["size"] for p in clean)):
+                raise ValueError("invalid firmware image")
+            firmware = dict(firmware)
         with self.nodes_lock:
             if node not in self.nodes and len(self.nodes) >= 64:
                 raise ValueError("node report limit reached")
@@ -372,7 +380,7 @@ class Generator:
                                 "dns_endpoint": (str(address), dns_port) if address else None,
                                 "refresh_endpoint": (str(address), refresh_port, refresh_token) if address and refresh_port else None,
                                 "update_supported": bool(report.get("can_update", False)),
-                                "list_sha256": digest, "update_state": update_state}
+                                "list_sha256": digest, "update_state": update_state, "firmware": firmware}
 
     def node_status(self):
         now = time.monotonic()
