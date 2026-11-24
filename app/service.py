@@ -192,18 +192,11 @@ class Generator:
                 raise ValueError("invalid partition bounds")
             clean.append(dict(part))
             names.add(name)
-        firmware = report.get("firmware")
-        if firmware is not None:
-            if (not isinstance(firmware, dict) or set(firmware) != {"partition", "size"}
-                    or not isinstance(firmware["partition"], str)
-                    or type(firmware["size"]) is not int or not 1 <= firmware["size"] <= 0xffffffff
-                    or not any(p["name"] == firmware["partition"] and p["type"] == 0 for p in clean)):
-                raise ValueError("invalid firmware report")
-            firmware = dict(firmware)
+        # Older component builds may still include firmware metadata; ignore it.
         with self.nodes_lock:
             if node not in self.nodes and len(self.nodes) >= 64:
                 raise ValueError("node report limit reached")
-            self.nodes[node] = {"node": node, "partitions": clean, "firmware": firmware,
+            self.nodes[node] = {"node": node, "partitions": clean,
                                 "last_seen": datetime.now(timezone.utc).isoformat(),
                                 "received": time.monotonic()}
 
@@ -211,18 +204,13 @@ class Generator:
         now = time.monotonic()
         size = self.manifest["size"] if self.manifest else None
         with self.nodes_lock:
-            nodes = [{**node, "firmware": dict(node["firmware"]) if node["firmware"] else None}
-                     for node in self.nodes.values()]
+            nodes = [dict(node) for node in self.nodes.values()]
         for node in nodes:
             node["stale"] = now - node.pop("received") > 900
             slots = [p["size"] for p in node["partitions"] if p["name"] == "esphole" and p["type"] == 1]
             node["capacity"] = slots[0] if len(slots) == 1 else None
             node["fits"] = (size <= min(node["capacity"], blocklist_format.MAX_BLOB_SIZE) if size is not None and node["capacity"] is not None
                             and not node["stale"] else None)
-            firmware = node["firmware"]
-            if firmware is not None:
-                firmware["capacity"] = next(p["size"] for p in node["partitions"] if p["name"] == firmware["partition"] and p["type"] == 0)
-                firmware["fits"] = firmware["size"] <= firmware["capacity"] if not node["stale"] else None
         return sorted(nodes, key=lambda node: node["node"])
 
     def restore(self):

@@ -1,5 +1,5 @@
 name: ESP-Hole Blocklist Generator
-version: "0.3.5"
+version: "0.3.6"
 slug: esp_hole_generator
 description: Generate domain blocklists for ESP-Hole nodes
 arch:

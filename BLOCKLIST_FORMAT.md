@@ -36,7 +36,7 @@ The future node must download into an inactive slot with a length limit and time
 
 An opt-in node sends `POST /node-report` to the generator's LAN port with a JSON body containing a configured `node` name and `partitions`, a list of entries with `name`, numeric `type` and `subtype`, `offset`, and `size` in bytes. The generator accepts at most 32 partition entries per report, 8192 bytes per body, and 64 node identities. Reports remain in memory and become stale after 15 minutes. The node sends reports every five minutes, retrying after 30 seconds on failure. They are unauthenticated and may be spoofed; use an isolated trusted network.
 
-Optionally, `firmware` contains the `partition` label and `size` in bytes for the running firmware image. The label must identify an app partition in the same report. Old reports without this object remain supported. For signed images the experimental node omits this measurement because signature padding can make the metadata length smaller than the complete image. The running-image size is not a measurement of a future OTA update.
+The generator accepts and ignores the `firmware` field sent by older component builds.
 
 The dashboard compares the current artifact size with the reported data partition named `esphole`, capped at the format's 14 MiB blob limit. Missing or stale reports and absent manifests have an unknown fit. This reports only a size comparison, not the availability of an inactive slot, successful update, authentication, validity of the list or the node's current status. The component currently has no list downloader. A future updater must independently enforce the actual inactive-slot size, download limit and format constraints before writing; the dashboard report must never authorize an update.
 

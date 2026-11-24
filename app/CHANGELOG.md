@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- Remove firmware-size reporting and its dashboard indicator.
+
 ## 0.3.5
 
 - Show blocklist and running firmware fit with colored status icons, warn when less than 10% capacity remains, mark unknown status in blue, and display sizes in MiB.

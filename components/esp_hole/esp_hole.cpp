@@ -1,7 +1,5 @@
 #include "esp_hole.h"
 #include "esphome/core/log.h"
-#include "esp_ota_ops.h"
-#include "esp_image_format.h"
 #include "lwip/inet.h"
 #include <fcntl.h>
 #include <errno.h>
@@ -86,23 +84,6 @@ bool EspHole::send_report() {
   }
   if (static_cast<size_t>(used) + 2 >= sizeof(body)) return false;
   body[used++] = ']'; body[used] = 0;
-#if !CONFIG_SECURE_BOOT && !CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT
-  // Metadata reports the running image length; signed images can have extra
-  // signature padding, so their size remains unknown rather than understated.
-  const esp_partition_t *running = esp_ota_get_running_partition();
-  if (running) {
-    esp_partition_pos_t position{running->address, running->size};
-    esp_image_metadata_t metadata{};
-    if (esp_image_get_metadata(&position, &metadata) == ESP_OK && metadata.image_len &&
-        metadata.image_len <= running->size) {
-      int n = snprintf(body + used, sizeof(body) - used,
-                       ",\"firmware\":{\"partition\":\"%s\",\"size\":%lu}",
-                       running->label, static_cast<unsigned long>(metadata.image_len));
-      if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
-      used += n;
-    }
-  }
-#endif
   if (static_cast<size_t>(used) + 1 >= sizeof(body)) return false;
   body[used++] = '}'; body[used] = 0;
   char header[192];

@@ -61,7 +61,6 @@
     .fit-status[data-state="too-large"] { color:var(--bad); }
     .fit-status[data-state="unknown"] { color:var(--unknown); }
     .fit-icon { font-size:16px; line-height:1; }
-    .firmware-detail { margin-top:4px; }
     .empty { color:var(--muted); padding:24px 20px; margin:0; }
     details { margin-top:22px; padding:0 20px; }
     summary { padding:17px 0; cursor:pointer; font-weight:700; }
@@ -173,18 +172,8 @@
       const capacityText = document.createElement('span'); capacityText.textContent = 'Blocklist: ' + capacity + ' \u00b7 ';
       if (node.capacity != null) capacityText.title = Number(node.capacity).toLocaleString() + ' bytes';
       detail.append(capacityText, makeFitStatus(fitState, fit));
-      const firmwareLine = document.createElement('div'); firmwareLine.className = 'firmware-detail';
-      const firmware = node.firmware;
-      const firmwareKnown = !node.stale && firmware && firmware.fits != null && Number(firmware.capacity) > 0;
-      const firmwareNear = firmwareKnown && firmware.fits && (Number(firmware.capacity) - Number(firmware.size)) / Number(firmware.capacity) < 0.1;
-      const firmwareState = !firmwareKnown ? 'unknown' : !firmware.fits ? 'too-large' : firmwareNear ? 'warning' : 'fit';
-      const firmwareText = !firmwareKnown ? (node.stale ? 'stale report' : 'size unknown') : !firmware.fits ? 'image too large' : firmwareNear ? 'less than 10% free' : 'image fits';
-      const firmwareSize = firmware ? (Number(firmware.size) / 1048576).toFixed(2) + ' / ' + (Number(firmware.capacity) / 1048576).toFixed(2) + ' MiB' : 'size unavailable';
-      const firmwareLabel = document.createElement('span'); firmwareLabel.textContent = 'Running firmware: ' + firmwareSize + ' \u00b7 ';
-      if (firmware) firmwareLabel.title = Number(firmware.size).toLocaleString() + ' / ' + Number(firmware.capacity).toLocaleString() + ' bytes in ' + firmware.partition;
-      firmwareLine.append(firmwareLabel, makeFitStatus(firmwareState, firmwareText));
       const lastSeen = document.createElement('div'); lastSeen.textContent = 'Last seen ' + new Date(node.last_seen).toLocaleString();
-      detail.append(firmwareLine, lastSeen);
+      detail.append(lastSeen);
       row.append(name, detail); nodeList.append(row);
     }
     const list = $('sources'); list.replaceChildren();
