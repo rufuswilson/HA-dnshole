@@ -60,4 +60,13 @@ HAGEZI["lists"].update(json.loads((Path(__file__).with_name("discovered_hagezi.j
 for list_id in HAGEZI["lists"]:
     HAGEZI["display"].setdefault(list_id, list_id.removeprefix("upstream_").replace("_", " ").title())
 
-CATALOGS = {"hagezi": HAGEZI}
+EASYLIST = {
+    "lists": {
+        "ads": "https://v.firebog.net/hosts/Easylist.txt",
+        "privacy": "https://v.firebog.net/hosts/Easyprivacy.txt",
+    },
+    "groups": {},
+    "display": {"ads": "EasyList (ads)", "privacy": "EasyPrivacy (tracking)"},
+}
+
+CATALOGS = {"hagezi": HAGEZI, "easylist": EASYLIST}

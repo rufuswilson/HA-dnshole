@@ -113,9 +113,10 @@ def add_lines(domains, lines, allowed, record=None):
                     raise ValueError("list exceeds domain count limit")
 
 
-def finish_blob(domains, allowlist=()):
-    if len(domains) < MIN_COUNT:
-        raise ValueError(f"only {len(domains)} domains; minimum is {MIN_COUNT}")
+def finish_blob(domains, allowlist=(), minimum=None):
+    minimum = MIN_COUNT if minimum is None else minimum
+    if len(domains) < minimum:
+        raise ValueError(f"only {len(domains)} domains; minimum is {minimum}")
     # Check complete label suffixes after all sources and allowlist exclusions
     # have been applied. Nodes already match descendants of blocked names.
     redundant = set()
@@ -165,7 +166,7 @@ def configured_sources(config):
 
 
 def validate_settings(settings):
-    if not isinstance(settings, dict) or set(settings) != {"hagezi", "sources", "allowlist"}:
+    if not isinstance(settings, dict) or not {"hagezi", "sources", "allowlist"} <= set(settings) or set(settings) - {"hagezi", "easylist", "sources", "allowlist", "blocklist"}:
         raise ValueError("Invalid settings")
     selected = settings["hagezi"]
     definition = CATALOGS["hagezi"]
@@ -178,6 +179,9 @@ def validate_settings(settings):
                 raise ValueError("Invalid HaGeZi selection")
         elif key not in definition["lists"] or key in grouped or type(value) is not bool:
             raise ValueError("Invalid HaGeZi selection")
+    easylist = settings.get("easylist", {})
+    if not isinstance(easylist, dict) or any(key not in CATALOGS["easylist"]["lists"] or type(value) is not bool for key, value in easylist.items()):
+        raise ValueError("Invalid EasyList selection")
     sources, allowlist = settings["sources"], settings["allowlist"]
     if not isinstance(sources, list) or len(sources) > 100:
         raise ValueError("At most 100 custom sources are allowed")
@@ -193,7 +197,14 @@ def validate_settings(settings):
             raise ValueError("Invalid custom source URL") from None
     if not isinstance(allowlist, list) or len(allowlist) > 10000 or any(not isinstance(x, str) or not normalize(x) for x in allowlist):
         raise ValueError("Invalid allowlist domain")
+    blocklist = settings.get("blocklist", [])
+    if not isinstance(blocklist, list) or len(blocklist) > 10000 or any(not isinstance(x, str) or not normalize(x) for x in blocklist):
+        raise ValueError("Invalid blocklist domain")
     clean = {"hagezi": dict(selected), "sources": [dict(x) for x in sources], "allowlist": [normalize(x) for x in allowlist]}
+    if "blocklist" in settings:
+        clean["blocklist"] = [normalize(x) for x in blocklist]
+    if "easylist" in settings:
+        clean["easylist"] = dict(easylist)
     expanded = configured_sources(clean)
     if len(expanded) > 100 or (expanded and not any(source["required"] for source in expanded)):
         raise ValueError("Select at least one required source, with at most 100 sources in total")
@@ -308,9 +319,11 @@ def fetch(url, allow_private):
         sock.close()
 
 
-def atomic_write(path, data):
+def atomic_write(path, data, private=False):
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "wb") as f:
+        if private:
+            os.chmod(tmp, 0o600)
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
@@ -334,6 +347,8 @@ class Generator:
         self.public_key = self.signing_key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint).hex()
         self.lock = threading.Lock()
         self.settings = {"hagezi": config.get("hagezi", {}), "sources": config.get("sources", []), "allowlist": config.get("allowlist", [])}
+        if "blocklist" in config:
+            self.settings["blocklist"] = config["blocklist"]
         self.published_settings_digest = None
         try:
             saved = (self.settings_directory / "settings.json").read_text(encoding="utf-8")
@@ -350,6 +365,8 @@ class Generator:
         self.history = []
         self.nodes = {}
         self.nodes_lock = threading.Lock()
+        self.saved_nodes = {}
+        self.restore_nodes()
         self.address_lock = threading.Lock()
         self.address_checked = 0
         self.address_status = {"url": None, "mode": "automatic", "error": None}
@@ -406,7 +423,30 @@ class Generator:
             raise
         self.lock.release()
 
-    def record_node(self, report, peer=None):
+    def restore_nodes(self):
+        try:
+            saved = json.loads((self.settings_directory / "devices.json").read_text(encoding="utf-8"))
+            if not isinstance(saved, list) or len(saved) > 64:
+                return
+            for entry in saved:
+                try:
+                    if not isinstance(entry, dict) or set(entry) != {"report", "peer", "last_seen"}:
+                        continue
+                    seen = datetime.fromisoformat(entry["last_seen"])
+                    if seen.tzinfo is None:
+                        continue
+                    self.record_node(entry["report"], entry["peer"], persist=False)
+                    node = self.nodes[entry["report"]["node"]]
+                    node["last_seen"] = seen.isoformat()
+                    # A saved report is a snapshot, not proof the device is online.
+                    node["received"] = time.monotonic() - 901
+                    self.saved_nodes[node["node"]] = entry
+                except (ValueError, TypeError, KeyError, OverflowError):
+                    continue
+        except (OSError, ValueError, TypeError, RecursionError):
+            pass
+
+    def record_node(self, report, peer=None, persist=True):
         if not isinstance(report, dict) or not {"node", "partitions", "dns_port", "firmware", "list_sha256", "update_state", "list_slot_capacity"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "can_test_detail", "list_sha256", "update_state", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at", "list_slot_capacity"}:
             raise ValueError("invalid node report")
         if "can_test_detail" in report and (type(report["can_test_detail"]) is not bool or not report.get("refresh_port")):
@@ -494,6 +534,11 @@ class Generator:
                                 "list_sha256": digest, "update_state": update_state, "firmware": firmware,
                                 "list_storage": list_storage, "component_version": component_version,
                                 "list_installed_at": installed or None, "list_slot_capacity": slot_capacity}
+            if persist:
+                self.saved_nodes[node] = {"report": report, "peer": str(address) if address else None,
+                                          "last_seen": self.nodes[node]["last_seen"]}
+                atomic_write(self.settings_directory / "devices.json",
+                             json.dumps(list(self.saved_nodes.values())).encode("utf-8"), private=True)
 
     def node_status(self):
         now = time.monotonic()
@@ -504,7 +549,9 @@ class Generator:
             nodes = [dict(node) for node in self.nodes.values()]
         for node in nodes:
             node["stale"] = now - node.pop("received") > 900
-            node["can_test"] = bool(node.pop("dns_endpoint")) and not node["stale"]
+            dns_endpoint = node.pop("dns_endpoint")
+            node["last_ip"] = dns_endpoint[0] if dns_endpoint else None
+            node["can_test"] = bool(dns_endpoint) and not node["stale"]
             node["can_test_detail"] = node["can_test_detail"] and bool(node["refresh_endpoint"]) and not node["stale"]
             if node["stale"]:
                 node["update_state"] = None
@@ -648,7 +695,7 @@ class Generator:
             if (m["version"] != digest[:24] or not isinstance(m["url"], str) or
                 not m["url"].endswith("/blobs/" + digest + ".bin") or
                 type(m["count"]) is not int or type(m["size"]) is not int or
-                not (m["count"] == 0 or MIN_COUNT <= m["count"] <= MAX_COUNT) or not 0 < m["size"] <= blocklist_format.MAX_BLOB_SIZE):
+                not (0 <= m["count"] <= MAX_COUNT) or not 0 < m["size"] <= blocklist_format.MAX_BLOB_SIZE):
                 raise ValueError("invalid manifest")
             if (self.directory / (digest + ".bin")).stat().st_size != m["size"]:
                 raise ValueError("invalid artifact size")
@@ -729,7 +776,17 @@ class Generator:
                 statuses.append(f"{source['name']}: {len(domains) - before} new domains")
                 results.append({"name": source["name"], "state": "ok", "count": len(domains) - before})
                 self.source_results = list(results)
-            blob = finish_blob(domains, allowed) if sources else blocklist_format.encode_with_allowlist(set(), allowed)
+            if sources and len(domains) < MIN_COUNT:
+                raise ValueError(f"only {len(domains)} domains; minimum is {MIN_COUNT}")
+            custom_domains = set(settings.get("blocklist", []))
+            if custom_domains:
+                source_id = len(sources)
+                provenance.execute("INSERT INTO source VALUES (?, ?)", (source_id, "Custom domains"))
+                provenance.executemany("INSERT INTO membership VALUES (?, ?)", ((domain, source_id) for domain in custom_domains))
+                domains.update(custom_domains)
+                if len(domains) > blocklist_format.MAX_COUNT:
+                    raise ValueError("list exceeds domain count limit")
+            blob = finish_blob(domains, allowed, minimum=0)
             if sum(1 for _ in blocklist_format.decode(blob, normalize)) != len(domains):
                 raise ValueError("artifact self-test failed")
             digest = hashlib.sha256(blob).hexdigest()
@@ -818,7 +875,7 @@ def handler(generator, admin=False):
             if admin and self.path.split("?")[0].endswith("/health"):
                 return self.send(200, b"ok", "text/plain")
             if admin and self.path.split("?")[0].endswith("/settings"):
-                return self.send(200, json.dumps({"settings": generator.settings, "catalog": CATALOGS["hagezi"]}).encode(), "application/json")
+                return self.send(200, json.dumps({"settings": generator.settings, "catalog": CATALOGS["hagezi"], "easylist_catalog": CATALOGS["easylist"]}).encode(), "application/json")
             if admin and self.path.split("?")[0].endswith("/status"):
                 status = {"manifest": generator.manifest, "public_key": generator.public_key, "error": generator.error, "refreshing": generator.lock.locked(), "last_success": generator.last_success, "sources": generator.source_results, "history": generator.history, "nodes": generator.node_status(), "settings_published": (generator.published_settings_digest == settings_digest(generator.settings)) if generator.published_settings_digest else None, "advertised_address": generator.advertised_address()}
                 return self.send(200, json.dumps(status).encode(), "application/json")

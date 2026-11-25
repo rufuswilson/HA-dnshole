@@ -6,7 +6,7 @@ DNShole requires Home Assistant OS or a supervised installation, and an ESP32 co
 
 1. Add `https://github.com/rufuswilson/HA-DNShole` as an app repository in **Settings > Apps > Install app > Repositories**.
 2. Install and start **DNShole Dashboard**, then open its web interface.
-3. Under **Lists & allowlist**, select a source and choose **Save and refresh**. All presets are initially off.
+3. Under **Lists & allowlist**, select a source or enter custom domains to block, then choose **Save and refresh**. All presets are initially off.
 4. Configure your ESPHome device with the DNShole component and an address and port it can reach for the app. Copy the publisher public key from **Publication details** into ESPHome's `secrets.yaml`, and configure the component to use it.
 
 See the [project setup guide and ESPHome examples](https://github.com/rufuswilson/HA-DNShole#configure-and-run) for the full procedure, board-specific configuration, and partition sizing. The published list must fit each of the device's two list slots; a single dedicated partition is divided into two slots. The project is experimental; keep an independent DNS resolver available.
@@ -20,7 +20,7 @@ See the [project setup guide and ESPHome examples](https://github.com/rufuswilso
 | `retain_publications` | `5` | Number of recent successful publications to retain, from 1 to 50. |
 | `allow_private_sources` | `false` | Allow blocklist sources on private networks when enabled. |
 
-The dashboard manages sources and allowlist entries. The app also refreshes on startup. See the [project documentation](https://github.com/rufuswilson/HA-DNShole#configure-and-run) for source formats, limits, and retention details.
+The dashboard manages sources, custom blocked domains, and allowlist entries. Enter custom domains one per line; they also apply to subdomains, and allowlist entries take precedence. The app also refreshes on startup. See the [project documentation](https://github.com/rufuswilson/HA-DNShole#configure-and-run) for source formats, limits, and retention details.
 
 The domain checker uses a separate local database to explain source membership and allowlist entries for the latest successful publication. Source memberships are retained even when a domain occurs in multiple lists. The allowlist is also included in the published artifact for node-side enforcement. Existing publications gain provenance after a successful refresh. The database is stored in app data, is not sent to ESP32 nodes, and can require substantial disk space for large or overlapping lists. A refresh needs space for both the previous and new database. If database creation fails, the previous publication remains active. Older provenance is removed after a successful publication.
 
@@ -33,3 +33,5 @@ The app creates a signing key and sequence for authenticated updates. Configure 
 ## Troubleshooting
 
 Check the app logs and the dashboard's publication status if a refresh fails. Required sources must succeed; failed optional sources can be omitted. If devices cannot download updates, check their configured host and port, the app's advertised URL, network access, and available partition space. For additional details, see the [project documentation](https://github.com/rufuswilson/HA-DNShole).
+
+The dashboard remembers each reporting device by its ESPHome name and last reported IP across app restarts. Remembered reports are shown as stale until a new report arrives. **Refresh devices** sends a request to the last known address; if the address changed or the device restarted and changed its refresh token, the request may not reach it. The device will update its details when it next reports.

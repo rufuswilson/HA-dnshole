@@ -21,6 +21,51 @@ NODE_STATUS = {"list_sha256": None, "update_state": "idle", "list_slot_capacity"
 
 
 class ContractTests(unittest.TestCase):
+    def test_easylist_settings_expand_and_survive_restart(self):
+        settings = {"hagezi": {}, "easylist": {"ads": True, "privacy": True}, "sources": [], "allowlist": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            g.save_settings(settings)
+            self.assertEqual(service.Generator({}, tmp).settings, settings)
+            sources = service.configured_sources(settings)
+            self.assertEqual([source["url"] for source in sources], list(CATALOGS["easylist"]["lists"].values()))
+            with self.assertRaises(ValueError):
+                service.validate_settings({**settings, "easylist": {"ads": "true"}})
+            with self.assertRaises(ValueError):
+                service.validate_settings({**settings, "easylist": {"unknown": True}})
+
+    def test_custom_blocklist_publication_and_restart(self):
+        settings = {"hagezi": {}, "sources": [], "allowlist": ["safe.ads.example.com"],
+                    "blocklist": ["ADS.Example.COM.", "child.ads.example.com", "other.example.org"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({"advertised_url": "http://example.com:8080"}, tmp)
+            g.save_settings(settings)
+            self.assertEqual(g.settings["blocklist"][0], "ads.example.com")
+            with patch.object(g, "request_node_reports") as request:
+                self.assertTrue(g.refresh(), g.error)
+                request.assert_called_once_with(update=True)
+            self.assertEqual(g.manifest["count"], 2)
+            result = g.explain_published_domain("child.ads.example.com", None)
+            self.assertEqual(result["status"], "matched")
+            self.assertEqual(result["sources"], ["Custom domains"])
+            self.assertEqual(g.explain_published_domain("safe.ads.example.com", None)["status"], "allowed")
+            restored = service.Generator({"advertised_url": "http://example.com:8080"}, tmp)
+            self.assertEqual(restored.settings, g.settings)
+            self.assertEqual(restored.manifest["sha256"], g.manifest["sha256"])
+            for invalid in (["bad domain"], "example.com", ["example.com"] * 10001):
+                with self.assertRaises(ValueError):
+                    g.save_settings({**settings, "blocklist": invalid})
+
+    def test_custom_domains_do_not_bypass_source_minimum(self):
+        config = {"advertised_url": "http://example.com:8080", "sources": [
+            {"url": "https://one.example/list", "required": True}],
+            "blocklist": ["manual.example.com"]}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(service, "MIN_COUNT", 2):
+            g = service.Generator(config, tmp)
+            with patch.object(service, "fetch", return_value=["one.example.com"]):
+                self.assertFalse(g.refresh())
+                self.assertIn("minimum is 2", g.error)
+
     def test_parent_domain_reduction_across_sources_and_allowlist(self):
         config = {"advertised_url": "http://example.com:8080", "sources": [
             {"url": "https://one.example/list", "required": True},
@@ -609,6 +654,27 @@ class ContractTests(unittest.TestCase):
                         {key: value for key, value in report.items() if key != "can_update"}):
                 with self.assertRaises(ValueError):
                     g.record_node(bad, "127.0.0.1")
+
+    def test_remembered_devices_survive_restart_and_refresh(self):
+        with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.settimeout(2)
+            token = "ab" * 16
+            report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": [],
+                      "refresh_port": listener.getsockname()[1], "refresh_token": token, "can_update": True}
+            g = service.Generator({}, tmp)
+            g.record_node(report, "127.0.0.1")
+            last_seen = g.node_status()[0]["last_seen"]
+            restored = service.Generator({}, tmp)
+            node = restored.node_status()[0]
+            self.assertEqual((node["node"], node["last_ip"], node["last_seen"]), ("device", "127.0.0.1", last_seen))
+            self.assertTrue(node["stale"])
+            self.assertFalse(node["can_test"])
+            self.assertNotIn(token, json.dumps(node))
+            self.assertEqual(restored.request_node_reports()["requested"], 1)
+            self.assertEqual(listener.recv(100), ("DNSHOLE_REPORT_V1 " + token).encode())
+            restored.record_node(report, "127.0.0.2")
+            self.assertEqual(service.Generator({}, tmp).node_status()[0]["last_ip"], "127.0.0.2")
 
     def test_device_requests_through_admin_endpoint(self):
         with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as listener:

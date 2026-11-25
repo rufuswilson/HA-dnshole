@@ -32,6 +32,16 @@
     }
     .card { background:var(--surface); border:1px solid var(--line); border-radius:18px; box-shadow:var(--shadow); }
     .publication { margin-bottom:28px; }
+    [hidden] { display:none !important; }
+    .view-nav { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 28px; border-bottom:1px solid var(--line); }
+    .view-nav button { border:0; border-bottom:3px solid transparent; background:transparent; color:var(--muted); padding:10px 12px; font-weight:650; }
+    .view-nav button[aria-current="page"] { color:var(--accent); border-bottom-color:var(--accent); }
+    .view-nav button:focus-visible { outline:3px solid var(--accent); outline-offset:-3px; }
+    .view-title { margin:0 0 20px; }
+    .device-state { font-size:13px; font-weight:650; color:var(--unknown); margin:8px 0 0; }
+    .device-state[data-state="fit"] { color:var(--good); }
+    .device-state[data-state="too-large"] { color:var(--bad); }
+    .device-state[data-state="updating"] { color:var(--accent); }
     .status { display:flex; gap:12px; padding:14px 20px; align-items:center; }
     .status-icon { flex:none; display:grid; place-items:center; width:38px; height:38px; border-radius:12px; background:var(--accent-soft); color:var(--good); font-size:21px; font-weight:700; }
     .status[data-state="error"] .status-icon { background:color-mix(in srgb,var(--bad) 12%,transparent); color:var(--bad); }
@@ -78,7 +88,7 @@
     .test-form input[type=checkbox] { width:auto; height:auto; }
     .test-result { flex-basis:100%; margin:0; overflow-wrap:anywhere; }
     .settings-form { display:grid; gap:16px; padding:20px; }
-    .settings-form details { margin:0; padding:0 16px; }
+    .settings-form details { margin:0; padding:0; border:0; border-top:1px solid var(--line); border-radius:0; box-shadow:none; }
     .settings-form details[open] { padding-bottom:16px; }
     .settings-form details summary { padding:12px 0; }
     .settings-section { margin-top:28px; }
@@ -113,7 +123,7 @@
     .license-note { color:var(--muted); font-size:13px; margin:12px 0 0; }
     .license-note a { color:var(--accent); }
     .license-note a:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
-    @media(max-width:600px) { main { padding:22px 16px 48px; } .topbar { margin-bottom:26px; } .heading { align-items:flex-start; flex-direction:column; } .refresh { width:100%; } .stats { grid-template-columns:1fr; } .metric { padding:12px 20px; } .metric + .metric { border-left:0; border-top:1px solid var(--line); } .source { align-items:flex-start; flex-wrap:wrap; } .source-detail { width:100%; margin-left:21px; text-align:left; } dl { grid-template-columns:1fr; gap:3px; } dd { margin-bottom:10px; } }
+    @media(max-width:600px) { main { padding:22px 16px 48px; } .topbar { margin-bottom:26px; } .heading { align-items:flex-start; flex-direction:column; } .refresh { width:100%; } .stats { grid-template-columns:repeat(2,1fr); } .metric { padding:12px 14px; } .metric + .metric { border-left:1px solid var(--line); } .metric:last-child { grid-column:1 / -1; border-left:0; border-top:1px solid var(--line); } .source { align-items:flex-start; flex-wrap:wrap; } .source-detail { width:100%; margin-left:21px; text-align:left; } dl { grid-template-columns:1fr; gap:3px; } dd { margin-bottom:10px; } }
   </style>
 </head>
 <body>
@@ -122,9 +132,15 @@
     <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"><path d="M 64 10 L 110 28 L 106 70 C 104 92 89 107 64 118 C 39 107 24 92 22 70 L 18 28 Z" stroke-width="5" stroke-linejoin="round"/><line x1="36" y1="42" x2="64" y2="64"/><line x1="92" y1="42" x2="64" y2="64"/><line x1="64" y1="64" x2="64" y2="93"/><circle cx="36" cy="42" r="5" fill="currentColor"/><circle cx="92" cy="42" r="5" fill="currentColor"/><circle cx="64" cy="93" r="5" fill="currentColor"/><circle cx="64" cy="64" r="9"/></svg></span><span>DNShole</span></div>
     <button class="theme" id="theme" type="button" aria-label="Change color theme">Theme: Auto</button>
   </header>
+  <nav class="view-nav" aria-label="Dashboard navigation">
+    <button type="button" id="nav-overview" aria-current="page">Overview</button>
+    <button type="button" id="nav-test">Test a domain</button>
+    <button type="button" id="nav-lists">Lists &amp; allowlist</button>
+  </nav>
+  <div id="view-overview">
   <section class="heading">
     <div><h1>Dashboard</h1><p class="subtitle">Manage your blocklist and monitor your devices.</p></div>
-    <button class="refresh" id="refresh" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 12-2L20 12M4 12l2.5 5a7 7 0 0 0 12-2"/></svg><span id="refresh-label">Refresh now</span></button>
+    <button class="refresh" id="refresh" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 12-2L20 12M4 12l2.5 5a7 7 0 0 0 12-2"/></svg><span id="refresh-label">Refresh blocklist</span></button>
   </section>
   <section class="card publication" aria-label="Publication summary">
     <div class="status" id="status-card" aria-live="polite" data-state="initial">
@@ -138,12 +154,15 @@
     </div>
   </section>
   <section>
-    <div class="section-heading"><h2>Devices</h2><div class="device-actions"><button class="theme device-refresh" id="refresh-devices" type="button">Refresh device list</button><button class="theme device-refresh" id="update-devices" type="button">Update all</button></div></div>
+    <div class="section-heading"><h2>Devices</h2><div class="device-actions"><button class="theme device-refresh" id="refresh-devices" type="button">Refresh devices</button><button class="theme device-refresh" id="update-devices" type="button">Update devices</button></div></div>
     <ul class="device-list" id="nodes"></ul><p class="card empty" id="nodes-empty">No device reports received yet.</p>
-    <p class="footer">Devices report periodically; refresh and update requests may not receive a response. On the storage icon, the first symbol shows whether the list fits in a reported partition; the second shows whether it fits in the update slots when that capacity is known. Hover or focus on the icon for details. Stale or missing reports and missing lists produce unknown results. A size check does not guarantee an update.</p><p class="caption" id="device-refresh-status" role="status" aria-live="polite"></p>
+    <p class="caption" id="device-refresh-status" role="status" aria-live="polite"></p>
   </section>
-  <section>
-    <div class="section-heading"><h2>Test a domain</h2></div>
+  <details class="card"><summary>Publication details</summary><dl><dt>Publisher public key</dt><dd id="public-key">&#8212;</dd><dt>Version</dt><dd id="version">&#8212;</dd><dt>SHA-256</dt><dd id="digest">&#8212;</dd><dt>Artifact size</dt><dd id="artifact-size">&#8212;</dd><dt>Binary URL</dt><dd id="url">&#8212;</dd></dl></details>
+  <details class="card"><summary>Publication history</summary><ul class="source-list" id="history"></ul></details>
+  </div>
+  <section id="view-test" hidden>
+    <div class="view-title"><h1>Test a domain</h1><p class="subtitle">Check a domain using a device.</p></div>
     <form class="card test-form" id="test-form">
       <label>Device<select id="test-device" required><option value="">Select a device</option></select></label>
       <label>Domain<input id="test-domain" type="text" placeholder="example.com" maxlength="254" required></label>
@@ -152,15 +171,18 @@
       <button class="refresh" id="test-submit" type="submit">Test domain</button>
       <p class="test-result" id="test-result" role="status" aria-live="polite"></p>
     </form>
-    <p class="footer">Detailed also checks the device's current filtering decision and the published list. The DNS and detailed tests are separate requests, so their results may differ if state changes between them. NXDOMAIN can also come from upstream.</p>
+    <details><summary>About detailed results</summary><p class="caption">Detailed also checks the device's current filtering decision and the published list. The DNS and detailed tests are separate requests, so their results may differ if state changes between them. NXDOMAIN can also come from upstream.</p></details>
   </section>
-  <section class="settings-section" aria-labelledby="settings-title">
-    <div class="section-heading"><h2 id="settings-title">Lists &amp; allowlist</h2></div>
+  <section class="settings-section" id="view-lists" aria-labelledby="settings-title" hidden>
+    <div class="view-title"><h1 id="settings-title">Lists &amp; allowlist</h1><p class="subtitle">Choose sources and manage exceptions.</p></div>
     <form class="card settings-form" id="settings-form">
-      <p class="caption">Select sources for the next build. Clear all sources to publish an empty list. Required sources must succeed; optional sources may be omitted.</p>
+      <p class="caption">Select sources for the next build. Clear all sources and custom domains to publish an empty list. Required sources must succeed; optional sources may be omitted.</p>
       <details class="card"><summary>HaGeZi presets</summary><div class="settings-grid" id="settings-groups"></div><div class="checks" id="settings-checks"></div>
       <p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> &#183; <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p></details>
-      <details class="card"><summary>Custom sources</summary><div id="custom-sources"></div><button class="theme" type="button" id="add-source">Add source</button></details>
+      <details class="card"><summary>EasyList presets</summary><p class="license-note">These domain-only lists are derived from EasyList and EasyPrivacy by Firebog. Conversion can cause incorrect blocks, and browser rules cannot all be represented in DNS. Review the <a href="https://easylist.to/pages/licence.html" target="_blank" rel="noopener noreferrer">list licenses</a> before sharing generated lists. <a href="https://firebog.net/" target="_blank" rel="noopener noreferrer">Firebog</a></p><div class="checks" id="easylist-checks"></div></details>
+      <details class="card"><summary>Custom sources</summary><p class="license-note">Use <a href="https://filterlists.com/" target="_blank" rel="noopener noreferrer">FilterLists</a> to find lists to add as custom sources.</p><div id="custom-sources"></div><button class="theme" type="button" id="add-source">Add source</button></details>
+      <label>Custom domains to block, one per line<textarea id="blocklist" placeholder="ads.example.com"></textarea></label>
+      <p class="caption">These domains and their subdomains are blocked. Allowlist entries take precedence.</p>
       <label>Allowlist, one domain per line<textarea id="allowlist" placeholder="example.com"></textarea></label>
       <p class="caption">Allowed domains and their subdomains override block rules on devices. Saving rebuilds the list and requests updates from compatible devices.</p>
       <button class="refresh" type="submit" id="save-settings">Save and refresh</button><p class="caption" id="settings-message" role="status" aria-live="polite"></p>
@@ -171,8 +193,6 @@
       <p class="footer">Sources can overlap, so contribution counts depend on their order.</p>
     </section>
   </section>
-  <details class="card"><summary>Publication details</summary><dl><dt>Publisher public key</dt><dd id="public-key">&#8212;</dd><dt>Version</dt><dd id="version">&#8212;</dd><dt>SHA-256</dt><dd id="digest">&#8212;</dd><dt>Artifact size</dt><dd id="artifact-size">&#8212;</dd><dt>Binary URL</dt><dd id="url">&#8212;</dd></dl></details>
-  <details class="card"><summary>Publication history</summary><ul class="source-list" id="history"></ul></details>
   <footer class="license-note">DNShole code is licensed under the <a href="https://polyformproject.org/licenses/noncommercial/1.0.0" target="_blank" rel="noopener noreferrer">PolyForm Noncommercial License 1.0.0</a>, which permits modification and redistribution for permitted purposes. Third-party materials have their own terms. &copy; DNShole contributors. &#183; <a href="https://wise.com/pay/me/cedricd38" target="_blank" rel="noopener noreferrer">Support the project</a></footer>
 </main>
 <script>
@@ -180,6 +200,15 @@
   const $ = id => document.getElementById(id);
   const base = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
   const endpoint = name => base + name;
+  const views = ['overview', 'test', 'lists'];
+  function showView(view) {
+    for (const name of views) {
+      $('view-' + name).hidden = name !== view;
+      if (name === view) $('nav-' + name).setAttribute('aria-current', 'page');
+      else $('nav-' + name).removeAttribute('aria-current');
+    }
+  }
+  for (const view of views) $('nav-' + view).addEventListener('click', () => showView(view));
   let running = false;
   let sending = false;
   let timer;
@@ -190,7 +219,7 @@
   function applyTheme() { if (choice === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = choice; theme.textContent = 'Theme: ' + choice[0].toUpperCase() + choice.slice(1); try { localStorage.setItem('DNShole-theme', choice); } catch (_) {} }
   theme.addEventListener('click', () => { choice = {auto:'light',light:'dark',dark:'auto'}[choice]; applyTheme(); });
   applyTheme();
-  function updateButton() { $('refresh').disabled = running || sending; $('refresh-label').textContent = running || sending ? 'Refreshing\u2026' : 'Refresh now'; }
+  function updateButton() { $('refresh').disabled = running || sending; $('refresh-label').textContent = running || sending ? 'Refreshing\u2026' : 'Refresh blocklist'; }
   function setUpdateSymbol(element, state) {
     const paths = {
       updating: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 12-2L20 12M4 12l2.5 5a7 7 0 0 0 12-2"/>',
@@ -293,29 +322,32 @@
       fitIcon.setAttribute('role', 'img'); fitIcon.setAttribute('aria-label', fitIcon.title); fitIcon.tabIndex = 0;
       fitIcon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18M7 17h2m3 0h2"/></svg>';
       const fitBadge = document.createElement('span'); fitBadge.className = 'storage-badge'; fitBadge.setAttribute('aria-hidden', 'true');
-      fitBadge.textContent = node.fits === true ? '\u2713' : node.fits === false ? '\u00d7' : '?';
+      fitBadge.textContent = node.stale || !m ? '?' : node.fits === true ? '\u2713' : node.fits === false ? '\u00d7' : '?';
       fitIcon.append(fitBadge);
       const versionText = node.list_version ? 'Version ' + node.list_version : 'Version unavailable';
       const updating = !node.stale && node.update_state === 'updating';
       const failed = !node.stale && node.update_state === 'error';
       const pending = pendingNodes.has(node.node);
-      const versionState = updating || pending ? 'updating' : failed || node.list_status === 'obsolete' ? 'too-large' : node.list_status === 'current' ? 'fit' : 'unknown';
-      const versionStatus = updating ? 'updating' : failed ? 'last update failed' : node.list_status === 'current' ? 'up to date' : node.list_status === 'obsolete' ? 'obsolete' : 'status unknown';
+      const versionState = updating || pending ? 'updating' : node.stale ? 'unknown' : failed || node.list_status === 'obsolete' ? 'too-large' : node.list_status === 'current' ? 'fit' : 'unknown';
+      const versionStatus = node.stale ? 'status unknown (stale report)' : updating ? 'updating' : failed ? 'last update failed' : node.list_status === 'current' ? 'up to date' : node.list_status === 'obsolete' ? 'obsolete' : 'status unknown';
       const updateIcon = document.createElement('button'); updateIcon.type = 'button'; updateIcon.className = 'indicator'; updateIcon.dataset.state = versionState;
       updateIcon.disabled = !node.can_update || node.stale || updating || pending;
       const action = !node.can_update ? 'Updates unavailable for this device' : node.stale ? 'Device report is stale' : updating ? 'Update in progress' : 'Click to check for the published list and download it if different';
       updateIcon.title = versionText + ' - ' + versionStatus + '. ' + action;
       updateIcon.setAttribute('aria-label', node.node + ': ' + updateIcon.title);
       const symbol = document.createElement('span'); symbol.className = 'indicator-symbol'; symbol.setAttribute('aria-hidden', 'true');
-      setUpdateSymbol(symbol, updating || pending ? 'updating' : failed || node.list_status === 'obsolete' ? 'error' : node.list_status === 'current' ? 'current' : 'unknown');
+      setUpdateSymbol(symbol, updating || pending ? 'updating' : node.stale ? 'unknown' : failed || node.list_status === 'obsolete' ? 'error' : node.list_status === 'current' ? 'current' : 'unknown');
       updateIcon.append(symbol);
       updateIcon.addEventListener('click', () => { updateIcon.disabled = true; updateIcon.dataset.state = 'updating'; setUpdateSymbol(symbol, 'updating'); return updateDevice(node.node, node.last_seen); });
-      indicators.append(fitIcon, updateIcon); header.append(name, indicators); row.append(header);
-      if (Array.isArray(node.partitions) && node.partitions.length) {
-        const details = document.createElement('details'); details.dataset.node = node.node; details.open = expanded.has(node.node);
+      indicators.append(updateIcon); header.append(name, indicators); row.append(header);
+      const stateLabel = document.createElement('p'); stateLabel.className = 'device-state'; stateLabel.dataset.state = versionState;
+      stateLabel.textContent = node.stale ? 'Status unknown · stale report' : updating || pending ? 'Updating' : failed ? 'Last update failed' : node.list_status === 'current' ? 'List current' : node.list_status === 'obsolete' ? 'List out of date' : 'List status unknown';
+      row.append(stateLabel);
+      const details = document.createElement('details');
+      { details.dataset.node = node.node; details.open = expanded.has(node.node);
         const summary = document.createElement('summary'); summary.textContent = 'Details';
         const entries = document.createElement('ul');
-        for (const p of node.partitions) {
+        for (const p of (Array.isArray(node.partitions) ? node.partitions : [])) {
           const entry = document.createElement('li');
           entry.textContent = p.name + ': ' + Number(p.size).toLocaleString() + ' bytes at 0x' + Number(p.offset).toString(16);
           if (node.list_storage && p.type === 1 && p.offset === node.list_storage.offset) {
@@ -330,13 +362,17 @@
           }
           entries.append(entry);
         }
-        details.append(summary, entries); row.append(details);
+        const storage = document.createElement('p'); storage.textContent = 'Storage: ' + fit + '. A size check does not guarantee an update. Devices report periodically; requests may not receive a response.';
+        const version = document.createElement('p'); version.textContent = versionText + ' — ' + versionStatus + '.';
+        details.append(summary, storage, version, fitIcon, entries); row.append(details);
       }
       const lastSeen = document.createElement('div'); lastSeen.className = 'device-last-seen';
       const installed = node.list_installed_at ? new Date(node.list_installed_at * 1000).toLocaleString() : 'Unknown';
       const lastUpdated = document.createElement('div'); lastUpdated.textContent = 'List last updated: ' + installed;
       const seen = document.createElement('div'); seen.textContent = 'Last seen: ' + new Date(node.last_seen).toLocaleString();
-      lastSeen.append(lastUpdated, seen);
+      lastSeen.append(seen);
+      if (node.last_ip) { const ip = document.createElement('div'); ip.textContent = 'Last IP: ' + node.last_ip; lastSeen.append(ip); }
+      details.append(lastUpdated);
       row.append(lastSeen);
       if (node.component_version) {
         const component = document.createElement('div'); component.className = 'device-component';
@@ -346,7 +382,7 @@
           upgrade.textContent = ' — Upgrade available: ' + node.latest_component_version;
           component.append(upgrade);
         }
-        row.append(component);
+        details.append(component);
       }
       nodeList.append(row);
     }
@@ -387,7 +423,7 @@
     finally { button.disabled = false; }
   }
   let settingsLoaded = false;
-  const groupControls = {}, checkControls = {};
+  const groupControls = {}, checkControls = {}, easylistControls = {};
   function addSource(source = {url:'', required:true}) {
     const row = document.createElement('div'); row.className = 'custom-row';
     const url = document.createElement('input'); url.type = 'url'; url.required = true; url.placeholder = 'https://example.com/list.txt'; url.value = source.url; url.setAttribute('aria-label', 'Source URL');
@@ -412,7 +448,12 @@
         const label = document.createElement('label'), input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!selected[id];
         checkControls[id] = input; label.append(input, document.createTextNode(catalog.display[id])); $('settings-checks').append(label);
       }
+      for (const id of Object.keys(data.easylist_catalog.lists)) {
+        const label = document.createElement('label'), input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!(data.settings.easylist || {})[id];
+        easylistControls[id] = input; label.append(input, document.createTextNode(data.easylist_catalog.display[id])); $('easylist-checks').append(label);
+      }
       for (const source of data.settings.sources) addSource(source);
+      $('blocklist').value = (data.settings.blocklist || []).join('\n');
       $('allowlist').value = data.settings.allowlist.join('\n'); settingsLoaded = true;
       $('settings-message').textContent = '';
     } catch (error) { $('settings-message').textContent = error.message || 'Could not load list settings.'; }
@@ -425,11 +466,14 @@
     const hagezi = {};
     for (const [id, input] of Object.entries(groupControls)) hagezi[id] = input.value;
     for (const [id, input] of Object.entries(checkControls)) hagezi[id] = input.checked;
+    const easylist = {};
+    for (const [id, input] of Object.entries(easylistControls)) easylist[id] = input.checked;
     const sources = Array.from($('custom-sources').children, row => ({url:row.sourceControls.url.value.trim(), required:row.sourceControls.required.checked}));
+    const blocklist = $('blocklist').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
     const allowlist = $('allowlist').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
     const button = $('save-settings'); button.disabled = true; $('settings-message').textContent = 'Saving settings...';
     try {
-      const response = await fetch(endpoint('settings'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({hagezi, sources, allowlist})});
+      const response = await fetch(endpoint('settings'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({hagezi, easylist, sources, allowlist, blocklist})});
       const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Could not save settings.');
       $('settings-message').textContent = 'Settings saved. Refresh started; the current list remains available until the build succeeds.';
       await poll();
