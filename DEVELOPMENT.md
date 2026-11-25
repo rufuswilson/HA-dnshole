@@ -2,7 +2,7 @@
 
 DNShole is an experimental Home Assistant app and ESPHome component.
 
-The generator publishes and restores format 2, documented in [BLOCKLIST_FORMAT.md](BLOCKLIST_FORMAT.md), with prefix-compressed names for exact comparison. The format and storage limits are provisional. The [component documentation](components/dnshole/README.md) describes its implementation limits and host and device integration checks.
+The generator publishes and restores format 3, documented in [BLOCKLIST_FORMAT.md](BLOCKLIST_FORMAT.md), with prefix-compressed names. The format and storage limits are provisional. The [component documentation](components/dnshole/README.md) describes its implementation limits and host and device integration checks.
 
 ## Tests
 

@@ -4,14 +4,17 @@ import http.client
 import ipaddress
 import json
 import os
+from contextlib import closing
 from pathlib import Path
 from datetime import datetime, timezone
 import re
 import random
 import secrets
 import socket
+import sqlite3
 import ssl
 import struct
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,7 +30,7 @@ HISTORY_LIMIT = 50
 RETAIN_RECENT = 5
 BLOB_GRACE_SECONDS = 7 * 24 * 3600
 # Keep in sync with COMPONENT_VERSION in components/dnshole/dnshole.h.
-LATEST_COMPONENT_VERSION = "0.1.0"
+LATEST_COMPONENT_VERSION = "0.2.0"
 
 
 def retry_delay(failures, base=60, cap=3600):
@@ -99,27 +102,38 @@ def parse_line(line):
     return [d for token in tokens if (d := normalize(token))]
 
 
-def add_lines(domains, lines, allowed):
+def add_lines(domains, lines, allowed, record=None):
     for line in lines:
         for domain in parse_line(line):
-            # Exclusions are exact; a blocked parent can still affect a child
-            # when a DNS client performs suffix matching.
+            if record is not None:
+                record(domain)
             if domain not in allowed:
                 domains.add(domain)
                 if len(domains) > blocklist_format.MAX_COUNT:
                     raise ValueError("list exceeds domain count limit")
 
 
-def finish_blob(domains):
+def finish_blob(domains, allowlist=()):
     if len(domains) < MIN_COUNT:
         raise ValueError(f"only {len(domains)} domains; minimum is {MIN_COUNT}")
-    return blocklist_format.encode(domains)
+    # Check complete label suffixes after all sources and allowlist exclusions
+    # have been applied. Nodes already match descendants of blocked names.
+    redundant = set()
+    for domain in domains:
+        dot = domain.find(".")
+        while dot != -1:
+            if domain[dot + 1:] in domains:
+                redundant.add(domain)
+                break
+            dot = domain.find(".", dot + 1)
+    domains.difference_update(redundant)
+    return blocklist_format.encode_with_allowlist(domains, allowlist)
 
 
 def build_blob(lines, allowlist):
     domains = set()
-    add_lines(domains, lines, {normalize(x) for x in allowlist})
-    return finish_blob(domains)
+    add_lines(domains, lines, set())
+    return finish_blob(domains, {name for x in allowlist if (name := normalize(x))})
 
 
 def configured_sources(config):
@@ -322,15 +336,7 @@ class Generator:
         self.settings = {"hagezi": config.get("hagezi", {}), "sources": config.get("sources", []), "allowlist": config.get("allowlist", [])}
         self.published_settings_digest = None
         try:
-            settings_path = self.settings_directory / "settings.json"
-            try:
-                saved = settings_path.read_text(encoding="utf-8")
-            except FileNotFoundError:
-                if self.settings_directory == self.directory:
-                    raise
-                saved = (self.directory / "settings.json").read_text(encoding="utf-8")
-                clean = validate_settings(json.loads(saved))
-                atomic_write(settings_path, json.dumps(clean, ensure_ascii=False).encode("utf-8"))
+            saved = (self.settings_directory / "settings.json").read_text(encoding="utf-8")
             self.settings = validate_settings(json.loads(saved))
         except FileNotFoundError:
             pass
@@ -401,8 +407,10 @@ class Generator:
         self.lock.release()
 
     def record_node(self, report, peer=None):
-        if not isinstance(report, dict) or not {"node", "partitions", "dns_port", "firmware", "list_sha256", "update_state"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "list_sha256", "update_state", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at"}:
+        if not isinstance(report, dict) or not {"node", "partitions", "dns_port", "firmware", "list_sha256", "update_state", "list_slot_capacity"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "can_test_detail", "list_sha256", "update_state", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at", "list_slot_capacity"}:
             raise ValueError("invalid node report")
+        if "can_test_detail" in report and (type(report["can_test_detail"]) is not bool or not report.get("refresh_port")):
+            raise ValueError("invalid diagnostic capability")
         component_version = report.get("component_version")
         if component_version is not None and (not isinstance(component_version, str) or not re.fullmatch(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})", component_version)):
             raise ValueError("invalid component version")
@@ -451,6 +459,11 @@ class Generator:
                 raise ValueError("invalid partition bounds")
             clean.append(dict(part))
             names.add(name)
+        slot_capacity = report["list_slot_capacity"]
+        list_partitions = [p for p in clean if p["type"] == 1 and p["name"].startswith("dnshole")]
+        if (type(slot_capacity) is not int or not 0 <= slot_capacity <= 0xffffffff or
+            (slot_capacity and (len(list_partitions) != 1 or slot_capacity > list_partitions[0]["size"] // 2))):
+            raise ValueError("invalid list slot capacity")
         firmware = report.get("firmware")
         if firmware is not None:
             if (not isinstance(firmware, dict) or set(firmware) != {"offset", "size"} or
@@ -476,10 +489,11 @@ class Generator:
                                 "received": time.monotonic(),
                                 "dns_endpoint": (str(address), dns_port) if address else None,
                                 "refresh_endpoint": (str(address), refresh_port, refresh_token) if address and refresh_port else None,
+                                "can_test_detail": report.get("can_test_detail", False),
                                 "update_supported": bool(report.get("can_update", False)),
                                 "list_sha256": digest, "update_state": update_state, "firmware": firmware,
                                 "list_storage": list_storage, "component_version": component_version,
-                                "list_installed_at": installed or None}
+                                "list_installed_at": installed or None, "list_slot_capacity": slot_capacity}
 
     def node_status(self):
         now = time.monotonic()
@@ -491,6 +505,7 @@ class Generator:
         for node in nodes:
             node["stale"] = now - node.pop("received") > 900
             node["can_test"] = bool(node.pop("dns_endpoint")) and not node["stale"]
+            node["can_test_detail"] = node["can_test_detail"] and bool(node["refresh_endpoint"]) and not node["stale"]
             if node["stale"]:
                 node["update_state"] = None
             digest = node.get("list_sha256")
@@ -504,15 +519,13 @@ class Generator:
             update_supported = node.pop("update_supported")
             node["can_update"] = node["can_refresh"] and update_supported
             slots = [p["size"] for p in node["partitions"] if p["name"].startswith("dnshole") and p["type"] == 1]
-            node["capacity"] = min(slots) if 1 <= len(slots) <= 2 else None
-            comparable = size is not None and not node["stale"] and 1 <= len(slots) <= 2
-            node["single_slot_fits"] = (size <= min(max(slots), blocklist_format.MAX_BLOB_SIZE) if comparable else None)
-            node["dual_slot_fits"] = (size <= min(min(slots), blocklist_format.MAX_BLOB_SIZE) if comparable and len(slots) == 2 else None)
+            reported_capacity = node["list_slot_capacity"]
+            node["capacity"] = (reported_capacity or None) if len(slots) == 1 else None
             node["fits"] = (size <= min(node["capacity"], blocklist_format.MAX_BLOB_SIZE) if size is not None and node["capacity"] is not None
                             and not node["stale"] else None)
         return sorted(nodes, key=lambda node: node["node"])
 
-    def test_domain(self, node_name, domain, query_type="A"):
+    def test_domain(self, node_name, domain, query_type="A", detailed=False):
         if not isinstance(query_type, str) or query_type not in ("A", "AAAA"):
             raise ValueError("Query type must be A or AAAA")
         if not isinstance(domain, str) or len(domain) > 254 or domain.startswith("*."):
@@ -523,22 +536,88 @@ class Generator:
         with self.nodes_lock:
             node = self.nodes.get(node_name)
             endpoint = node.get("dns_endpoint") if node and time.monotonic() - node["received"] <= 900 else None
+            node_digest = node.get("list_sha256") if endpoint else None
+            diagnostic_endpoint = node.get("refresh_endpoint") if endpoint and node.get("can_test_detail") else None
         if not endpoint:
             raise ValueError("Device is unavailable or its report is stale")
         ident = secrets.randbits(16)
         question = b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split(".")) + b"\0" + struct.pack("!HH", {"A": 1, "AAAA": 28}[query_type], 1)
         packet = struct.pack("!HHHHHH", ident, 0x0100, 1, 0, 0, 0) + question
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.settimeout(15)
-            sock.connect(endpoint)
-            sock.send(packet)
-            reply = sock.recv(65535)
-        if len(reply) < 12 + len(question):
-            raise ValueError("Invalid DNS response")
-        rid, flags, qd, answers, _, _ = struct.unpack("!HHHHHH", reply[:12])
-        if rid != ident or not flags & 0x8000 or flags & 0x7800 or qd != 1 or reply[12:12 + len(question)].lower() != question.lower():
-            raise ValueError("DNS response did not match the query")
-        return {"domain": name, "rcode": flags & 15, "answers": answers, "truncated": bool(flags & 0x0200)}
+        result = {"domain": name}
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.settimeout(15)
+                sock.connect(endpoint)
+                sock.send(packet)
+                reply = sock.recv(65535)
+            if len(reply) < 12 + len(question):
+                raise ValueError("Invalid DNS response")
+            rid, flags, qd, answers, _, _ = struct.unpack("!HHHHHH", reply[:12])
+            if rid != ident or not flags & 0x8000 or flags & 0x7800 or qd != 1 or reply[12:12 + len(question)].lower() != question.lower():
+                raise ValueError("DNS response did not match the query")
+            result.update({"rcode": flags & 15, "answers": answers, "truncated": bool(flags & 0x0200)})
+        except (OSError, ValueError) as exc:
+            if not detailed:
+                raise
+            result["dns_error"] = str(exc) if isinstance(exc, ValueError) else "Device did not respond to the DNS query."
+        if detailed:
+            if not diagnostic_endpoint:
+                result["diagnostic"] = {"error": "Detailed test is unavailable on this device."}
+            else:
+                try:
+                    address, port, token = diagnostic_endpoint
+                    nonce = secrets.token_hex(8)
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                        sock.settimeout(3)
+                        sock.connect((address, port))
+                        sock.send(f"DNSHOLE_TEST_V1 {token} {nonce} {name}".encode("ascii"))
+                        response = sock.recv(256).decode("ascii")
+                    parts = response.split(" ")
+                    if (len(parts) != 4 or parts[0] != "DNSHOLE_TEST_V1" or parts[1] != nonce or
+                            parts[2] not in ("blocked", "forwarded", "disabled", "no_list", "error") or
+                            not re.fullmatch(r"-|[0-9a-f]{64}", parts[3])):
+                        raise ValueError("Invalid diagnostic response")
+                    node_digest = None if parts[3] == "-" else parts[3]
+                    result["diagnostic"] = {"decision": parts[2], "list_sha256": node_digest}
+                except (OSError, UnicodeError, ValueError):
+                    result["diagnostic"] = {"error": "Device did not respond to the detailed test."}
+            result["list_explanation"] = self.explain_published_domain(name, node_digest)
+        return result
+
+    def explain_published_domain(self, name, node_digest):
+        """Inspect the published artifact; a node report is only a snapshot."""
+        manifest = self.manifest
+        if not manifest:
+            return {"status": "unavailable"}
+        digest = manifest["sha256"]
+        try:
+            blob = (self.directory / (digest + ".bin")).read_bytes()
+            if len(blob) != manifest["size"] or hashlib.sha256(blob).hexdigest() != digest:
+                raise ValueError("artifact digest mismatch")
+            labels = name.split(".")
+            suffixes = {".".join(labels[i:]) for i in range(len(labels) - 1)}
+            blocked, allowed = blocklist_format.sections(blob)
+            matches = suffixes.intersection(blocklist_format._decode_section(blocked, normalize))
+            allow_matches = suffixes.intersection(blocklist_format._decode_section(allowed, normalize))
+        except (OSError, ValueError):
+            return {"status": "unavailable"}
+        match = max(matches, key=len) if matches else None
+        allowed_match = max(allow_matches, key=len) if allow_matches else None
+        result = {"status": "allowed" if allowed_match else "matched" if match else "not_matched", "matched_domain": match, "allowed_domain": allowed_match,
+                  "publication": digest, "device_list": "current" if node_digest == digest else "different" if node_digest else "unknown"}
+        # Sequence, not digest: identical artifacts can have different source provenance.
+        sequence = manifest.get("sequence")
+        path = self.directory / (f"provenance-{sequence}.sqlite" if isinstance(sequence, int) else "provenance-unavailable")
+        if path.is_file():
+            try:
+                with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
+                    result["sources"] = [row[0] for row in db.execute("SELECT s.name FROM membership m JOIN source s ON s.id=m.source WHERE m.domain=? ORDER BY s.id", (match or name,))]
+                    result["allowlisted"] = bool(allowed_match)
+                    if match and match != name:
+                        result["domain_sources"] = [row[0] for row in db.execute("SELECT s.name FROM membership m JOIN source s ON s.id=m.source WHERE m.domain=? ORDER BY s.id", (name,))]
+            except sqlite3.Error:
+                pass
+        return result
 
     def request_node_reports(self, update=False, node_name=None):
         with self.nodes_lock:
@@ -576,7 +655,7 @@ class Generator:
             data = (self.directory / (digest + ".bin")).read_bytes()
             if m["size"] != len(data) or hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError("invalid artifact")
-            if type(m["format"]) is not int or m["format"] != 2:
+            if type(m["format"]) is not int or m["format"] != 3 or data[:4] != b"DHP3":
                 raise ValueError("unsupported format")
             if "signature" in m:
                 if type(m.get("sequence")) is not int or not 1 <= m["sequence"] <= 9007199254740991:
@@ -600,6 +679,8 @@ class Generator:
     def refresh(self, lock_held=False):
         if not lock_held and not self.lock.acquire(blocking=False):
             return False
+        provenance = None
+        provenance_path = None
         try:
             settings = self.settings
             sources = configured_sources(settings)
@@ -610,8 +691,14 @@ class Generator:
                 raise ValueError(address["error"])
             domains, warnings, statuses, results = set(), [], [], []
             allowed = {normalize(x) for x in settings.get("allowlist", [])}
+            fd, temporary = tempfile.mkstemp(prefix="provenance-", suffix=".tmp", dir=self.directory)
+            os.close(fd)
+            provenance_path = Path(temporary)
+            provenance = sqlite3.connect(provenance_path)
+            provenance.executescript("CREATE TABLE source (id INTEGER PRIMARY KEY, name TEXT NOT NULL); CREATE TABLE membership (domain TEXT NOT NULL, source INTEGER NOT NULL, PRIMARY KEY(domain, source)) WITHOUT ROWID; CREATE TABLE allowlist (domain TEXT PRIMARY KEY) WITHOUT ROWID;")
+            provenance.executemany("INSERT INTO allowlist VALUES (?)", ((entry,) for entry in allowed if entry))
             total = 0
-            for source in sources:
+            for source_id, source in enumerate(sources):
                 try:
                     fetched = fetch(source["url"], self.config.get("allow_private_sources", False))
                 except Exception as exc:
@@ -628,18 +715,26 @@ class Generator:
                     raise ValueError(f"{source['name']}: combined sources exceed download limit")
                 before = len(domains)
                 try:
-                    add_lines(domains, fetched, allowed)
+                    provenance.execute("INSERT INTO source VALUES (?, ?)", (source_id, source["name"]))
+                    batch = []
+                    def record(domain):
+                        batch.append((domain, source_id))
+                        if len(batch) >= 2048:
+                            provenance.executemany("INSERT OR IGNORE INTO membership VALUES (?, ?)", batch)
+                            batch.clear()
+                    add_lines(domains, fetched, set(), record)
+                    provenance.executemany("INSERT OR IGNORE INTO membership VALUES (?, ?)", batch)
                 except ValueError as exc:
                     raise ValueError(f"{source['name']}: {exc}") from exc
                 statuses.append(f"{source['name']}: {len(domains) - before} new domains")
                 results.append({"name": source["name"], "state": "ok", "count": len(domains) - before})
                 self.source_results = list(results)
-            blob = finish_blob(domains) if sources else blocklist_format.encode(set())
+            blob = finish_blob(domains, allowed) if sources else blocklist_format.encode_with_allowlist(set(), allowed)
             if sum(1 for _ in blocklist_format.decode(blob, normalize)) != len(domains):
                 raise ValueError("artifact self-test failed")
             digest = hashlib.sha256(blob).hexdigest()
             url = address["url"] + "/blobs/" + digest + ".bin"
-            m = {"format": 2, "version": digest[:24], "url": url, "size": len(blob), "count": len(domains), "sha256": digest}
+            m = {"format": 3, "version": digest[:24], "url": url, "size": len(blob), "count": len(domains), "sha256": digest}
             try:
                 sequence = int((self.directory / "sequence.txt").read_text()) + 1
             except FileNotFoundError:
@@ -650,6 +745,11 @@ class Generator:
                 raise ValueError("Publication sequence moved backwards; restore a current backup")
             if not 1 <= sequence <= 9007199254740991:
                 raise ValueError("Invalid publication sequence")
+            provenance.commit()
+            provenance.close()
+            provenance = None
+            os.replace(provenance_path, self.directory / f"provenance-{sequence}.sqlite")
+            provenance_path = None
             atomic_write(self.directory / "sequence.txt", str(sequence).encode())
             m["sequence"] = sequence
             m["signature"] = self.signing_key.sign(manifest_payload(m), ec.ECDSA(hashes.SHA256())).hex()
@@ -671,11 +771,27 @@ class Generator:
             except OSError:
                 self.error = "; ".join(filter(None, [self.error, "Could not save dashboard history"]))
             self.cleanup_blobs()
+            for old in self.directory.glob("provenance-*.sqlite"):
+                if old.name != f"provenance-{sequence}.sqlite":
+                    try:
+                        old.unlink()
+                    except OSError:
+                        pass
+            # Requests are best-effort; a successful publication remains valid
+            # even when a node is offline or does not support on-demand updates.
+            self.request_node_reports(update=True)
             return True
         except Exception as exc:
             self.error = str(exc)
             return False
         finally:
+            if provenance is not None:
+                provenance.close()
+            if provenance_path is not None:
+                try:
+                    provenance_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
             self.lock.release()
 
 
@@ -762,10 +878,11 @@ def handler(generator, admin=False):
                     if len(body) != int(raw_length):
                         raise ValueError("Incomplete request")
                     request = json.loads(body)
-                    if (not isinstance(request, dict) or not {"node", "domain"} <= set(request) or set(request) - {"node", "domain", "type"} or
+                    if (not isinstance(request, dict) or not {"node", "domain"} <= set(request) or set(request) - {"node", "domain", "type", "detailed"} or
+                            type(request.get("detailed", False)) is not bool or
                             not isinstance(request["node"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", request["node"])):
                         raise ValueError("Invalid request")
-                    result = generator.test_domain(request["node"], request["domain"], request.get("type", "A"))
+                    result = generator.test_domain(request["node"], request["domain"], request.get("type", "A"), request.get("detailed", False))
                     return self.send(200, json.dumps(result).encode(), "application/json")
                 except (ValueError, UnicodeError, RecursionError) as exc:
                     return self.send(400, json.dumps({"error": str(exc)}).encode(), "application/json")

@@ -1,4 +1,5 @@
 #include "../components/dnshole/core.h"
+#include "../components/dnshole/flash_slots.h"
 #include <cassert>
 #include <cstring>
 #include <fstream>
@@ -15,13 +16,22 @@ class Memory : public Reader {
   }
 };
 int main(int argc, char **argv) {
+  static_assert(split_slot_capacity(8192, 4096) == 4096, "minimum split");
+  static_assert(split_slot_capacity(12288, 4096) == 4096, "odd sector is unused");
+  static_assert(split_slot_capacity(8191, 4096) == 0, "two whole sectors required");
+  static_assert(split_slot_capacity(8192, 1) == 0, "partition must be aligned");
+  static_assert(split_slot_capacity(16 * 1024 * 1024, 0) == 8 * 1024 * 1024, "large partition");
   assert(argc == 2);
   std::ifstream input(argv[1], std::ios::binary);
   Memory m; m.bytes.assign(std::istreambuf_iterator<char>(input), {});
   assert(!m.bytes.empty());
-  Store s(m); assert(s.validate()); assert(s.count() == 142);
+  Store s(m); assert(s.validate()); assert(s.count() == 143 && s.format() == 3);
   assert(s.match("EXAMPLE.COM") == Match::YES);
   assert(s.match("child.example.com") == Match::YES);
+  assert(s.match("safe.example.com") == Match::NO);
+  assert(s.match("BLOCKED.SAFE.EXAMPLE.COM") == Match::NO);
+  assert(s.match("other.example.com") == Match::YES);
+  assert(s.match("notsafe.example.com") == Match::YES);
   assert(s.match("host139.test.com") == Match::YES);
   assert(s.match("host999.test.com") == Match::NO);
   assert(s.match("notexample.com") == Match::NO);
@@ -68,13 +78,15 @@ int main(int argc, char **argv) {
   local.assign(q, q + sizeof(q)); assert(local_response(local.data(), parsed, 2) == sizeof(q));
   assert(local[3] == 2 && local[11] == 0);
   Memory empty;
-  empty.bytes = {'D', 'H', 'P', '2', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  empty.bytes = {'D', 'H', 'P', '3', 16, 0, 0, 0, 16, 0, 0, 0,
+                 'D', 'H', 'P', '2', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                 'D', 'H', 'P', '2', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
   Store empty_store(empty);
   assert(empty_store.validate());
-  assert(empty_store.count() == 0 && empty_store.size() == 16);
+  assert(empty_store.count() == 0 && empty_store.size() == 44);
   assert(empty_store.match("example.com") == Match::NO);
-  empty.bytes[12] = 1; assert(!empty_store.validate());
-  empty.bytes[12] = 0; empty.bytes.pop_back(); assert(!empty_store.validate());
+  empty.bytes.erase(empty.bytes.begin(), empty.bytes.begin() + 12);
+  assert(!empty_store.validate());
   m.bytes[0] = 'X'; assert(!s.validate()); assert(s.match("example.com") == Match::ERROR);
   m.bytes[0] = 'D'; m.bytes.pop_back(); assert(!s.validate());
 }

@@ -9,7 +9,7 @@ DNShole requires Home Assistant OS or a supervised installation, and an ESP32 co
 3. Under **Lists & allowlist**, select a source and choose **Save and refresh**. All presets are initially off.
 4. Configure your ESPHome device with the DNShole component and an address and port it can reach for the app. Copy the publisher public key from **Publication details** into ESPHome's `secrets.yaml`, and configure the component to use it.
 
-See the [project setup guide and ESPHome examples](https://github.com/rufuswilson/HA-DNShole#configure-and-run) for the full procedure, board-specific configuration, and partition sizing. The published list must fit the device's list partitions. The project is experimental; keep an independent DNS resolver available.
+See the [project setup guide and ESPHome examples](https://github.com/rufuswilson/HA-DNShole#configure-and-run) for the full procedure, board-specific configuration, and partition sizing. The published list must fit each of the device's two list slots; a single dedicated partition is divided into two slots. The project is experimental; keep an independent DNS resolver available.
 
 ## App configuration
 
@@ -21,6 +21,8 @@ See the [project setup guide and ESPHome examples](https://github.com/rufuswilso
 | `allow_private_sources` | `false` | Allow blocklist sources on private networks when enabled. |
 
 The dashboard manages sources and allowlist entries. The app also refreshes on startup. See the [project documentation](https://github.com/rufuswilson/HA-DNShole#configure-and-run) for source formats, limits, and retention details.
+
+The domain checker uses a separate local database to explain source membership and allowlist entries for the latest successful publication. Source memberships are retained even when a domain occurs in multiple lists. The allowlist is also included in the published artifact for node-side enforcement. Existing publications gain provenance after a successful refresh. The database is stored in app data, is not sent to ESP32 nodes, and can require substantial disk space for large or overlapping lists. A refresh needs space for both the previous and new database. If database creation fails, the previous publication remains active. Older provenance is removed after a successful publication.
 
 ## Network and backups
 

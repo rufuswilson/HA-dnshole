@@ -71,6 +71,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra components/dnshole/core.cpp component_tests/core_test.cpp -o /tmp/dnshole-core-test
           python component_tests/run_core_test.py /tmp/dnshole-core-test
+      - name: Build and run DNS cache test
+        run: |
+          g++ -std=c++17 -Wall -Wextra components/dnshole/core.cpp component_tests/dns_cache_test.cpp -o /tmp/dnshole-dns-cache-test
+          /tmp/dnshole-dns-cache-test
       - name: Build and run DNS TCP test
         run: |
           g++ -std=c++17 -Wall -Wextra -pthread components/dnshole/core.cpp components/dnshole/dns_tcp.cpp component_tests/dns_tcp_test.cpp -o /tmp/dnshole-dns-tcp-test

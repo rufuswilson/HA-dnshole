@@ -2,19 +2,19 @@
 #include <string.h>
 
 namespace esphome { namespace DNShole {
-bool Store::read32(uint32_t offset, uint32_t &out) {
+bool NameStore::read32(uint32_t offset, uint32_t &out) {
   uint8_t b[4];
   if (!reader_.read(offset, b, sizeof(b))) return false;
   out = uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24;
   return true;
 }
-bool Store::bounds(uint32_t block, uint32_t &start, uint32_t &end) {
+bool NameStore::bounds(uint32_t block, uint32_t &start, uint32_t &end) {
   uint32_t a, b;
   if (block >= blocks_ || !read32(12 + block * 4, a) || !read32(16 + block * 4, b) ||
       a >= b || b > size_ - data_) return false;
   start = data_ + a; end = data_ + b; return true;
 }
-bool Store::entry(uint32_t &pos, uint32_t end, char *name, size_t &len) {
+bool NameStore::entry(uint32_t &pos, uint32_t end, char *name, size_t &len) {
   uint8_t record[2];
   if (pos > end || end - pos < 2 || !reader_.read(pos, record, 2)) return false;
   pos += 2;
@@ -23,7 +23,7 @@ bool Store::entry(uint32_t &pos, uint32_t end, char *name, size_t &len) {
   pos += record[1]; len = record[0] + record[1]; name[len] = 0;
   return true;
 }
-bool Store::canonical(const char *s, size_t len) {
+bool NameStore::canonical(const char *s, size_t len) {
   size_t start = 0, labels = 0; bool ip = true;
   for (size_t i = 0; i <= len; ++i) {
     if (i == len || s[i] == '.') {
@@ -42,7 +42,7 @@ bool Store::canonical(const char *s, size_t len) {
   }
   return labels >= 2 && !(labels == 4 && ip) && strcmp(s, "localdomain.localhost") != 0;
 }
-bool Store::validate() {
+bool NameStore::validate() {
   valid_ = false; size_ = count_ = blocks_ = data_ = 0;
   uint8_t magic[4]; uint32_t last_offset, first;
   if (reader_.capacity() < 16 || !reader_.read(0, magic, 4) || memcmp(magic, "DHP2", 4) ||
@@ -68,7 +68,7 @@ bool Store::validate() {
   }
   valid_ = true; return true;
 }
-Match Store::contains(const char *target) {
+Match NameStore::contains(const char *target) {
   uint32_t lo = 0, hi = blocks_;
   while (lo < hi) {
     uint32_t mid = lo + (hi - lo) / 2, pos, end; size_t len = 0;
@@ -87,7 +87,7 @@ Match Store::contains(const char *target) {
   }
   return Match::NO;
 }
-Match Store::match(const char *name) {
+Match NameStore::match(const char *name) {
   if (!valid_) return Match::ERROR;
   size_t len = strlen(name);
   if (!len || len > MAX_NAME) return Match::NO;
@@ -114,6 +114,26 @@ Match Store::match(const char *name) {
     }
   }
   return Match::NO;
+}
+bool Store::validate() {
+  size_ = format_ = 0;
+  uint8_t header[12];
+  if (reader_.capacity() < 16 || !reader_.read(0, header, 4)) return false;
+  if (memcmp(header, "DHP3", 4) || !reader_.read(0, header, sizeof(header))) return false;
+  auto number = [](const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; };
+  uint32_t block_size = number(header + 4), allow_size = number(header + 8);
+  if (block_size < 16 || allow_size < 16 || block_size > MAX_BLOB - 12 ||
+      allow_size > MAX_BLOB - 12 - block_size || 12 + block_size + allow_size > reader_.capacity()) return false;
+  blocks_reader_.set(12, block_size); allows_reader_.set(12 + block_size, allow_size);
+  if (!blocks_.validate() || blocks_.size() != block_size || !allows_.validate() || allows_.size() != allow_size) return false;
+  size_ = 12 + block_size + allow_size; format_ = 3; return true;
+}
+Match Store::match(const char *name) {
+  if (!format_) return Match::ERROR;
+  Match allowed = allows_.match(name);
+  if (allowed == Match::ERROR) return Match::ERROR;
+  if (allowed == Match::YES) return Match::NO;
+  return blocks_.match(name);
 }
 bool parse_query(const uint8_t *p, size_t n, char *domain, size_t cap, DnsQuery &q) {
   q = DnsQuery{};

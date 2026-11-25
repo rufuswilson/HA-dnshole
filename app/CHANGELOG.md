@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0
+
+- Require format 3 artifacts and a single list partition divided into two logical slots. Older layouts and saved settings require fresh provisioning.
+- Enforce allowlist entries and their subdomains on devices, even when a parent domain is blocked.
+- Add detailed domain tests showing the device's filtering decision, published-list matches, and source membership from the latest successful refresh.
+- Cache validated lists and DNS answers in PSRAM when available, with flash-backed list lookups and normal forwarding as fallbacks.
+- Monitor DNS tasks for stalls and restart the device if they stop making progress.
+- Report logical-slot capacity and use it to show whether a published list fits each update slot.
+
 ## 0.6.6
 
 - Add a project license notice and support link to the dashboard.

@@ -7,16 +7,19 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "core.h"
 #include "dns_tcp.h"
+#include "dns_cache.h"
 #include "esp_partition.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
 #include "lwip/sockets.h"
 #include <atomic>
+#include <cstring>
 
 namespace esphome { namespace DNShole {
-static constexpr char COMPONENT_VERSION[] = "0.1.0";
+static constexpr char COMPONENT_VERSION[] = "0.2.0";
 class DNShole;
 class FilteringSwitch : public switch_::Switch {
  public:
@@ -27,16 +30,25 @@ class FilteringSwitch : public switch_::Switch {
 };
 class PartitionReader : public Reader {
  public:
-  void set(const esp_partition_t *p) { partition_ = p; }
-  uint32_t capacity() const override { return partition_ ? partition_->size : 0; }
+  void set(const esp_partition_t *p, uint32_t base, uint32_t size) { partition_ = p; base_ = base; size_ = size; }
+  void clear_cache() { if (cache_) heap_caps_free(cache_); cache_ = nullptr; cache_size_ = 0; }
+  // Pass the list mutex when this reader is already serving DNS queries.
+  bool cache(uint32_t size, SemaphoreHandle_t mutex = nullptr);
+  uint32_t capacity() const override { return partition_ ? size_ : 0; }
   bool read(uint32_t offset, void *out, size_t n) override {
+    if (cache_ && offset <= cache_size_ && n <= cache_size_ - offset) {
+      memcpy(out, cache_ + offset, n); return true;
+    }
     // Give the idle task time during validation of very large lists.
     if (++reads_ == 1024) { reads_ = 0; vTaskDelay(1); }
-    return partition_ && offset <= partition_->size && n <= partition_->size - offset &&
-           esp_partition_read(partition_, offset, out, n) == ESP_OK;
+    return partition_ && offset <= size_ && n <= size_ - offset &&
+           esp_partition_read(partition_, base_ + offset, out, n) == ESP_OK;
   }
  private:
   const esp_partition_t *partition_{nullptr};
+  uint32_t base_{0}, size_{0};
+  uint8_t *cache_{nullptr};
+  uint32_t cache_size_{0};
   uint16_t reads_{0};
 };
 class DNShole : public Component {
@@ -65,10 +77,14 @@ class DNShole : public Component {
   static void tcp_task_entry(void *arg);
   static void tcp_worker_entry(void *arg);
   static TcpAction tcp_query(void *context, uint8_t *packet, size_t &length, DnsQuery &parsed);
+  static bool cache_lookup(void *, const uint8_t *, size_t, const DnsQuery &, uint8_t *, size_t &);
+  static void cache_insert(void *, const uint8_t *, size_t, const DnsQuery &, const uint8_t *, size_t);
   void tcp_loop();
   void tcp_worker();
   static void report_task_entry(void *arg);
   static void update_task_entry(void *arg);
+  static void watchdog_task_entry(void *arg);
+  void watchdog_loop();
   void update_loop();
   bool update_once();
   bool load_active();
@@ -80,10 +96,17 @@ class DNShole : public Component {
   PartitionReader readers_[2];
   Store stores_[2]{Store(readers_[0]), Store(readers_[1])};
   const esp_partition_t *slots_[2]{};
+  uint32_t slot_base_[2]{}, slot_size_[2]{};
   SemaphoreHandle_t list_mutex_{nullptr};
+  SemaphoreHandle_t cache_mutex_{nullptr};
+  DnsCache dns_cache_{};
   int active_{-1};
   std::atomic<bool> serving_{false};
   std::atomic<bool> listening_{false};
+  std::atomic<uint32_t> udp_heartbeat_{0}, tcp_heartbeat_{0};
+  std::atomic<bool> udp_started_{false}, tcp_started_{false};
+  std::atomic<bool> tcp_busy_[2]{};
+  std::atomic<uint32_t> tcp_busy_since_[2]{};
   std::atomic<bool> filtering_enabled_{true};
   std::atomic<uint32_t> queries_{0}, blocked_{0};
   binary_sensor::BinarySensor *dns_status_{nullptr}, *filtering_status_{nullptr};
@@ -109,6 +132,8 @@ class DNShole : public Component {
   uint16_t report_listen_port_{5354};
   bool report_listening_{false};
   std::atomic<bool> update_requested_{false};
+  std::atomic<bool> can_update_{false};
+  std::atomic<uint32_t> reported_slot_capacity_{0};
   // 0 = idle, 1 = updating, 2 = last update failed.
   std::atomic<uint8_t> update_state_{0};
   std::atomic<bool> report_requested_{false};
@@ -126,14 +151,18 @@ class DNShole : public Component {
     size_t next_upstream{0};
     TickType_t started{0};
   };
-  UdpRequest requests_[UDP_SLOTS]{};
-  uint8_t query_[MAX_DNS_PACKET + 1]{};
-  uint8_t response_[MAX_DNS_PACKET + 1]{};
-  char domain_[254]{};
   struct TcpBuffers {
     uint8_t query[MAX_DNS_PACKET]{};
     uint8_t response[MAX_TCP_DNS_RESPONSE]{};
-  } tcp_buffers_[TCP_WORKERS]{};
+  };
+  struct NetworkBuffers {
+    UdpRequest requests[UDP_SLOTS]{};
+    uint8_t query[MAX_DNS_PACKET + 1]{};
+    uint8_t response[MAX_DNS_PACKET + 1]{};
+    char domain[254]{};
+    TcpBuffers tcp[TCP_WORKERS]{};
+  };
+  NetworkBuffers *network_{nullptr};
   QueueHandle_t tcp_queue_{nullptr};
   std::atomic<unsigned> tcp_buffer_index_{0};
 };
