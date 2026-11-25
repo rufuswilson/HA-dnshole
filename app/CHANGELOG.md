@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1
+
+- Add optional EasyList and EasyPrivacy DNS presets from Firebog.
+- Allow custom blocked domains and their subdomains, with allowlist entries taking precedence.
+- Remember reporting devices and their last known addresses across app restarts, showing restored reports as stale until refreshed.
+- Organize the dashboard into overview, domain test, and list settings views, with clearer device status and details.
+
 ## 0.7.0
 
 - Require format 3 artifacts and a single list partition divided into two logical slots. Older layouts and saved settings require fresh provisioning.

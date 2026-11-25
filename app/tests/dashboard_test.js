@@ -11,6 +11,7 @@ class Element {
   append(...children) { this.children.push(...children); }
   setAttribute(name, value) { this.attributes[name] = value; }
   remove() {}
+  removeAttribute(name) { delete this.attributes[name]; }
 }
 const elements = new Map();
 const document = {
@@ -21,7 +22,7 @@ const document = {
 };
 const data = {manifest: null, refreshing: false, sources: [], nodes: []};
 const requests = [];
-const settingsData = {catalog:{groups:{multi:['pro']}, lists:{pro:'https://example.com', fake:'https://example.com/fake'}, display:{multi:'Multi',pro:'Pro',fake:'Fake'}}, settings:{hagezi:{multi:'Pro',fake:true},sources:[],allowlist:['example.com']}};
+const settingsData = {catalog:{groups:{multi:['pro']}, lists:{pro:'https://example.com', fake:'https://example.com/fake'}, display:{multi:'Multi',pro:'Pro',fake:'Fake'}}, easylist_catalog:{lists:{ads:'https://example.com/ads',privacy:'https://example.com/privacy'},display:{ads:'EasyList',privacy:'EasyPrivacy'}}, settings:{hagezi:{multi:'Pro',fake:true},easylist:{ads:true},sources:[],allowlist:['example.com'],blocklist:['ads.example.com']}};
 let fail = false;
 const context = {
   document, location: {pathname: '/ingress/token/'}, localStorage: {getItem() {}, setItem() {}},
@@ -34,6 +35,15 @@ vm.runInNewContext(script, context);
 (async () => {
   await new Promise(setImmediate); // Let the initial status request complete.
   assert.equal(requests.length, 2);
+  elements.get('nav-test').listeners.click();
+  assert.equal(elements.get('view-test').hidden, false);
+  assert.equal(elements.get('view-overview').hidden, true);
+  assert.equal(elements.get('nav-test').attributes['aria-current'], 'page');
+  elements.get('nav-lists').listeners.click();
+  assert.equal(elements.get('view-test').hidden, true);
+  assert.equal(elements.get('view-lists').hidden, false);
+  elements.get('nav-overview').listeners.click();
+  assert.equal(elements.get('view-overview').hidden, false);
   data.advertised_address = {mode:'automatic', url:'http://192.168.1.9:9123', error:null};
   const button = elements.get('refresh-devices');
   await button.listeners.click();
@@ -62,22 +72,24 @@ vm.runInNewContext(script, context);
   await button.listeners.click();
   const rows = elements.get('nodes').children;
   const indicators = row => row.children[0].children[1].children;
-  const versionBadge = row => indicators(row)[1];
+  const versionBadge = row => indicators(row)[0];
   assert.equal(rows[0].className, 'card device-card');
   assert.equal(rows[0].children[0].children[0].textContent, 'up-to-date');
-  assert.equal(rows[0].children[3].textContent, 'Version: 0.1.0');
-  assert.equal(rows[1].children[2].children[0].textContent, ' — Upgrade available: 0.1.0');
-  assert.equal(rows[0].children[1].children[0].textContent, 'Details');
-  const partitions = rows[0].children[1].children[1].children;
+  assert.equal(rows[0].children[1].textContent, 'List current');
+  assert.equal(rows[1].children[1].textContent, 'List out of date');
+  assert.equal(rows[2].children[1].textContent, 'List status unknown');
+  const details = rows[0].children[2];
+  assert.equal(details.children[0].textContent, 'Details');
+  const partitions = details.children[4].children;
   assert.equal(partitions[0].textContent, 'ota_0: 4,096 bytes at 0x10000 (running firmware: 2,048 bytes, 50% used)');
   assert.equal(partitions[1].textContent, 'dnshole_a: 1,024 bytes at 0x1000 (65.3% used)');
-  assert.match(rows[0].children[2].children[0].textContent, /^List last updated: (?!Unknown).+/);
-  assert.match(rows[0].children[2].children[1].textContent, /^Last seen: /);
-  assert.equal(rows[2].children[1].children[0].textContent, 'List last updated: Unknown');
-  assert.equal(indicators(rows[0]).length, 2);
-  assert.match(indicators(rows[0])[0].title, /^Storage:/);
-  assert.equal(indicators(rows[0])[0].children[0].textContent, '✓');
-  assert.equal(indicators(rows[2])[0].children[0].textContent, '?');
+  assert.match(details.children[5].textContent, /^List last updated: (?!Unknown).+/);
+  assert.equal(details.children[6].textContent, 'Version: 0.1.0');
+  assert.match(rows[0].children[3].children[0].textContent, /^Last seen: /);
+  assert.equal(indicators(rows[0]).length, 1);
+  assert.match(details.children[3].title, /^Storage:/);
+  assert.equal(details.children[3].children[0].textContent, '✓');
+  assert.equal(rows[2].children[2].children[3].children[0].textContent, '?');
   assert.equal(versionBadge(rows[0]).dataset.state, 'fit');
   assert.match(versionBadge(rows[0]).title, /up to date/);
   assert.match(versionBadge(rows[0]).title, /Click to check for the published list and download it if different/);
@@ -123,7 +135,7 @@ vm.runInNewContext(script, context);
   assert.equal(elements.get('device-refresh-status').textContent, 'old reported: the list is up to date.');
   context.fetch = async (url, options = {}) => {
     requests.push({url, options});
-    if (url.endsWith('/settings') && options.method !== 'POST') return {ok:true, json:async () => ({catalog:{groups:{multi:['pro']}, lists:{pro:'https://example.com', fake:'https://example.com/fake'}, display:{multi:'Multi',pro:'Pro',fake:'Fake'}}, settings:{hagezi:{multi:'Pro',fake:true},sources:[],allowlist:['example.com']}})};
+    if (url.endsWith('/settings') && options.method !== 'POST') return {ok:true, json:async () => settingsData};
     return {ok:true, json:async () => url.endsWith('/settings') ? {saved:true} : data};
   };
   await new Promise(setImmediate);
@@ -131,10 +143,15 @@ vm.runInNewContext(script, context);
   assert.equal(elements.get('settings-checks').children.length, 1);
   assert.equal(elements.get('settings-groups').children[0].children[0].value, 'Pro');
   assert.equal(elements.get('settings-checks').children[0].children[0].checked, true);
+  assert.equal(elements.get('easylist-checks').children.length, 2);
+  assert.equal(elements.get('easylist-checks').children[0].children[0].checked, true);
+  elements.get('easylist-checks').children[1].children[0].checked = true;
   assert.equal(elements.get('allowlist').value, 'example.com');
+  assert.equal(elements.get('blocklist').value, 'ads.example.com');
+  elements.get('blocklist').value += '\ntracker.example.com';
   await elements.get('settings-form').listeners.submit({preventDefault(){}});
   const saved = requests.findLast(request => request.url.endsWith('/settings') && request.options.method === 'POST');
-  assert.deepEqual(JSON.parse(saved.options.body), {hagezi:{multi:'Pro',fake:true},sources:[],allowlist:['example.com']});
+  assert.deepEqual(JSON.parse(saved.options.body), {hagezi:{multi:'Pro',fake:true},easylist:{ads:true,privacy:true},sources:[],allowlist:['example.com'],blocklist:['ads.example.com','tracker.example.com']});
   assert.match(elements.get('settings-message').textContent, /Settings saved/);
   context.fetch = async (url, options = {}) => { requests.push({url, options}); return {ok: !fail, json: async () => data}; };
   fail = true;
