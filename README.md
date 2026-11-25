@@ -32,14 +32,10 @@ esp32:
     sdkconfig_options:
       CONFIG_LWIP_MAX_SOCKETS: "24"
   partitions:
-    - name: dnshole_a
+    - name: dnshole
       type: data
       subtype: 0x40
-      size: 1179648
-    - name: dnshole_b
-      type: data
-      subtype: 0x41
-      size: 1179648
+      size: 2359296
 
 ethernet:
   type: LAN8720
@@ -52,6 +48,7 @@ ethernet:
   power_pin: GPIO16
 
 api:
+  reboot_timeout: 0s
 
 ota:
   - platform: esphome
@@ -64,7 +61,7 @@ dnshole:
     - 1.0.0.1
 ```
 
-Start the DNShole app and publish a list that fits both 1,179,648-byte list partitions. Copy the publisher public key from the dashboard's **Publication details** into ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, then build and install the node firmware. The key enables signature verification and replay protection for updates. If you omit `publisher_public_key`, updates are unauthenticated and lack replay protection; anyone able to replace the manifest and list can supply an arbitrary list. These small partitions are intended for testing and many real blocklists will not fit; use a device with more flash and a suitably sized layout for larger lists. The two slots allow rollback; a single slot may be used with the limitations described in the [component documentation](components/dnshole/README.md). Changing a partition table requires a verified full-flash migration and backup.
+Start the DNShole app and publish a list that fits either 1,179,648-byte logical slot in the 2,359,296-byte list partition. Copy the publisher public key from the dashboard's **Publication details** into ESPHome's `secrets.yaml` as `dnshole_publisher_public_key`, then build and install the node firmware. The key enables signature verification and replay protection for updates. If you omit `publisher_public_key`, updates are unauthenticated and lack replay protection; anyone able to replace the manifest and list can supply an arbitrary list. These small slots are intended for testing and many real blocklists will not fit; use a device with more flash and a suitably sized layout for larger lists. The component divides the list partition into two slots for safe updates and rollback. Changing a partition table requires a verified full-flash migration and backup.
 
 ## Complete board example
 
@@ -85,14 +82,10 @@ esp32:
     sdkconfig_options:
       CONFIG_LWIP_MAX_SOCKETS: "24"
   partitions:
-    - name: dnshole_a
+    - name: dnshole
       type: data
       subtype: 0x40
-      size: 0x800000
-    - name: dnshole_b
-      type: data
-      subtype: 0x41
-      size: 0x800000
+      size: 0x1000000
 
 ethernet:
   type: IP101
@@ -108,6 +101,7 @@ logger:
   hardware_uart: UART0
 
 api:
+  reboot_timeout: 0s
 
 ota:
   - platform: esphome
@@ -137,7 +131,7 @@ dnshole:
     list_installed: DNS List Installed
 ```
 
-The port settings and entities are optional. The two 8 MiB list slots provide update rollback; both must fit the generated list. ESPHome requires the experimental ESP-IDF setting above for OTA with 32 MiB of flash. Other boards and larger lists require a layout sized for the actual flash, firmware and list. A partition-table change requires a verified full-flash migration and backup. Serial-flash the initial image, retain recovery access, and verify the device and DNS responses before using it as a resolver. Keep an independent resolver available. See the [component documentation](components/dnshole/README.md) for details.
+The port settings and entities are optional. The 16 MiB list partition provides two 8 MiB slots for update rollback; both must fit the generated list. ESPHome requires the experimental ESP-IDF setting above for OTA with 32 MiB of flash. Other boards and larger lists require a layout sized for the actual flash, firmware and list. A partition-table change requires a verified full-flash migration and backup. Serial-flash the initial image, retain recovery access, and verify the device and DNS responses before using it as a resolver. Keep an independent resolver available. See the [component documentation](components/dnshole/README.md) for details.
 
 ## Configure and run
 
@@ -167,7 +161,7 @@ The app generates its signing key on first startup. Keep `signing-key.pem` and `
 
 For VLANs, NAT, proxies, or other networks where the detected address is not reachable by nodes, set `advertised_url` in the Home Assistant app configuration to an HTTP origin such as `http://192.168.1.2:8080`. Set it to `auto` to resume detection. Existing explicitly configured URLs remain overrides. The update port is controlled by the 8080/tcp mapping in the Home Assistant app network settings. Updates and reports both use this port by default. For a separate reporting port, enable and map 8081/tcp in the same settings, and configure each component's `ports.reporting` to use its mapped host port. Both listeners serve the same endpoints. The advertised URL and `ports.update` must use an address and port reachable for updates. If automatic detection cannot identify one usable address or the 8080/tcp mapping is disabled, the dashboard reports an error and the previous publication remains available.
 
-Open the ingress dashboard and expand **Lists & allowlist**. Select a HaGeZi preset or add a required custom source, then choose **Save and refresh**. Clear all sources and save to publish an empty blocklist; devices with firmware that supports empty lists will stop list-based blocking after they update. Custom sources can be required or optional; allowlist domains are entered one per line. All presets start off. List settings are stored in the app configuration folder, which Home Assistant can retain on uninstall. Version 0.6.1 migrates existing dashboard settings on startup; upgrade and start the app before uninstalling to preserve them. Earlier app slugs (`esp_hole_generator` and `dnshole_generator`) have separate data, and list settings from the old Home Assistant app configuration are not imported.
+Open the ingress dashboard and expand **Lists & allowlist**. Select a HaGeZi preset or add a required custom source, then choose **Save and refresh**. Clear all sources and save to publish an empty blocklist; devices will stop list-based blocking after they update. Custom sources can be required or optional; allowlist domains are entered one per line. All presets start off. List settings are stored in the app configuration folder, which Home Assistant can retain on uninstall.
 
 Home Assistant removes private app data on uninstall even if the configuration folder is retained. This includes the signing key and publication sequence; restoring those from a backup is necessary to keep the existing publisher identity and replay-protection state. Otherwise, a new key must be provisioned on each node. Back up the key and sequence together as described above.
 
@@ -175,13 +169,13 @@ HaGeZi's Multi, Threat Intelligence and Gambling controls each permit one varian
 
 Each installation fetches its selected sources and generates a combined list for its own nodes; the project does not host blocklists or provide prebuilt list artifacts. HaGeZi states that its published lists are licensed under [GPL-3.0](https://github.com/hagezi/dns-blocklists/blob/main/LICENSE) and that a copy of the license must accompany redistribution. The generated artifact contains recoverable domain names. If you share it, review the terms of every included source and the obligations that apply to your circumstances. Other configured sources may have different terms. See [HaGeZi's licensing statement](https://github.com/hagezi/dns-blocklists/blob/main/README.md).
 
-Choose sources whose terms permit your use. The app starts a refresh at startup and at the configured interval; the ingress panel displays the current manifest and last error and offers a manual refresh. Sources can be hosts files, domain lists, or exact `||domain^` rules. Exceptions and more complex adblock rules are ignored. Allowlist entries remove exact domains from generation; because nodes match suffixes, an allowed subdomain is still blocked if its parent is present. Use an independent DNS resolver for Home Assistant so source fetching does not depend on the sinkhole.
+Choose sources whose terms permit your use. The app starts a refresh at startup and at the configured interval; the ingress panel displays the current manifest and last error and offers a manual refresh. Sources can be hosts files, domain lists, or exact `||domain^` rules. Exceptions and more complex adblock rules are ignored. Nodes check allowlisted domains and their descendants before block rules, so an allowlist match overrides any blocked parent or child. Other domains remain subject to the blocklist. After a successful publication, the app requests updates from compatible nodes. Requests are best-effort, and changes apply only after a node installs the new list. Use an independent DNS resolver for Home Assistant so source fetching does not depend on the sinkhole.
 
 The LAN port serves `/manifest.json` and immutable `/blobs/<sha256>.bin` artifacts and accepts optional `POST /node-report` partition reports from nodes. It uses HTTP with signed publication manifests; reports and refresh requests are unauthenticated. Restrict it to an isolated trusted network with a firewall. Reports can be spoofed and must not authorize writes. Ingress is the administration interface; do not expose its internal port. Configure Supervisor backups to include app data. Source URLs must resolve to public addresses by default; private sources require explicit opt-in. Redirects are rejected. Downloads have a 32 MiB per-source limit and a 256 MiB aggregate limit, with up to 100 sources. Generation processes one source at a time, but large lists still require substantial memory. The compressed artifact must fit the node slot. Credentials in source URLs are not supported.
 
-The ESPHome reporting configuration is described in [the component documentation](components/dnshole/README.md). The dashboard compares the published artifact size against the smallest reported `dnshole*` data partition when a node has one or two matching partitions. Reports are held in memory, become stale after 15 minutes, and must be sent again after a generator restart. A size fit is advisory, not proof that an update is safe. The component updater checks the target slot and artifact integrity before activation. Two slots retain the previous list; with one slot, an interrupted or failed overwrite can leave filtering unavailable.
+The ESPHome reporting configuration is described in [the component documentation](components/dnshole/README.md). Nodes report the usable logical-slot capacity for dashboard fit calculations. Reports are held in memory, become stale after 15 minutes, and must be sent again after a generator restart. A size fit is advisory, not proof that an update is safe. The component updater checks the target slot and artifact integrity before activation. Two slots retain the previous list.
 
-The generator retains the previous manifest if a required source or build fails. Optional source failures are reported in the panel and omitted from that build. The panel shows the number of new domains contributed by each source in the latest attempt; overlaps and the source order affect those counts. The dashboard saves the time and source results of successful refreshes across restarts; publications made before this feature show no recorded time until the next successful refresh. It validates the saved artifact on startup and returns 503 for the manifest until one is available. The app retains the current artifact, the configured number of recent publications (default five), and blobs for at least seven days after they stop being current. A client holding an older manifest must fetch a fresh one. The dashboard shows the last 50 successful publications. Changes to the advertised address take effect on the next successful refresh; nodes must still be able to reach their configured generator endpoint.
+The generator retains the previous manifest if a required source or build fails. Optional source failures are reported in the panel and omitted from that build. The panel shows the number of new domains contributed by each source in the latest attempt; overlaps and the source order affect those counts. The dashboard saves the time and source results of successful refreshes across restarts; the time is unknown until a successful refresh. It validates the saved artifact on startup and returns 503 for the manifest until one is available. The app retains the current artifact, the configured number of recent publications (default five), and blobs for at least seven days after they stop being current. A client holding an older manifest must fetch a fresh one. The dashboard shows the last 50 successful publications. Changes to the advertised address take effect on the next successful refresh; nodes must still be able to reach their configured generator endpoint.
 
 Set `retain_publications` in the app configuration to a value from 1 to 50; it defaults to 5. Cleanup runs after successful publications and during scheduled refreshes, protecting the current blob, blobs in the configured number of recent successful publications, and blobs within the seven-day grace period. History records successes; the dashboard's current error describes a failed attempt. The generator retries failed scheduled refreshes with capped exponential backoff and jitter, and returns to the configured refresh interval after success.
 
@@ -212,3 +206,5 @@ dnshole:
     filtering: Block Listed Domains
     list_installed: DNS List Installed
 ```
+
+For DNS redundancy, install at least two separately powered nodes and configure both addresses in your DHCP server or clients. Keep their upstream resolvers independent of the nodes and Home Assistant. Client failover behavior varies; verify it with your actual clients. Set `api.reboot_timeout: 0s` on each node so loss of Home Assistant does not cause API-triggered reboots. DNS and the last valid list remain available when the dashboard is offline, provided network and upstream DNS remain available.

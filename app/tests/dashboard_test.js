@@ -25,7 +25,7 @@ const settingsData = {catalog:{groups:{multi:['pro']}, lists:{pro:'https://examp
 let fail = false;
 const context = {
   document, location: {pathname: '/ingress/token/'}, localStorage: {getItem() {}, setItem() {}},
-  fetch: async (url, options) => { requests.push({url, options}); return {ok: !fail, json: async () => url.endsWith('/test-domain') ? {domain:'example.com', rcode:3, answers:0, truncated:false} : url.endsWith('/settings') ? settingsData : options.method === 'POST' ? {requested: 1, unsupported: 1, failed: 0} : data}; },
+  fetch: async (url, options) => { requests.push({url, options}); return {ok: !fail, json: async () => url.endsWith('/test-domain') ? {domain:'example.com', rcode:3, answers:0, truncated:false, list_explanation:{status:'matched', matched_domain:'example.com', device_list:'different', sources:['source A','source B'], allowlisted:true}} : url.endsWith('/settings') ? settingsData : options.method === 'POST' ? {requested: 1, unsupported: 1, failed: 0} : data}; },
   setTimeout() { return 1; }, clearTimeout() {}, console,
 };
 const html = fs.readFileSync(path.join(__dirname, '..', 'dashboard.html'), 'utf8');
@@ -55,7 +55,7 @@ vm.runInNewContext(script, context);
   assert.equal(elements.get('artifact-size').textContent, '16 bytes');
   data.manifest = {count: 1, size: 100, version: 'abc', sha256: 'a'.repeat(64), url: 'http://example/list'};
   data.nodes = [
-    {node: 'up-to-date', partitions: [{name: 'ota_0', type: 0, size: 4096, offset: 65536}, {name: 'dnshole_a', type: 1, size: 1024, offset: 4096}], firmware: {offset: 65536, size: 2048}, list_storage: {offset: 4096, size: 669}, single_slot_fits: true, dual_slot_fits: null, list_version: 'a'.repeat(24), list_status: 'current', component_version:'0.1.0', component_upgrade_available:false, list_installed_at:1767225600, can_update: true, last_seen: '2026-01-01T00:00:00Z'},
+    {node: 'up-to-date', partitions: [{name: 'ota_0', type: 0, size: 4096, offset: 65536}, {name: 'dnshole_a', type: 1, size: 1024, offset: 4096}], firmware: {offset: 65536, size: 2048}, list_storage: {offset: 4096, size: 669}, fits: true, capacity: 512, list_version: 'a'.repeat(24), list_status: 'current', component_version:'0.1.0', component_upgrade_available:false, list_installed_at:1767225600, can_update: true, last_seen: '2026-01-01T00:00:00Z'},
     {node: 'old', partitions: [], list_version: 'b'.repeat(24), list_status: 'obsolete', component_version:'0.0.9', component_upgrade_available:true, latest_component_version:'0.1.0', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
     {node: 'unknown', partitions: [], list_version: null, list_status: 'unknown', last_seen: '2026-01-01T00:00:00Z'},
   ];
@@ -77,9 +77,7 @@ vm.runInNewContext(script, context);
   assert.equal(indicators(rows[0]).length, 2);
   assert.match(indicators(rows[0])[0].title, /^Storage:/);
   assert.equal(indicators(rows[0])[0].children[0].textContent, '✓');
-  assert.match(indicators(rows[0])[0].title, /Single slot: fits; dual slot: unknown/);
-  assert.equal(indicators(rows[2])[0].children[0].textContent, '??');
-  assert.match(indicators(rows[0])[0].title, /Badge shows the single-slot result/);
+  assert.equal(indicators(rows[2])[0].children[0].textContent, '?');
   assert.equal(versionBadge(rows[0]).dataset.state, 'fit');
   assert.match(versionBadge(rows[0]).title, /up to date/);
   assert.match(versionBadge(rows[0]).title, /Click to check for the published list and download it if different/);
@@ -91,11 +89,21 @@ vm.runInNewContext(script, context);
   elements.get('test-device').value = 'old';
   document.getElementById('test-domain').value = 'example.com';
   document.getElementById('test-type').value = 'AAAA';
+  document.getElementById('test-detailed').checked = true;
   await elements.get('test-form').listeners.submit({preventDefault() {}});
   const testRequest = requests.find(request => request.url.endsWith('/test-domain'));
   assert.equal(JSON.parse(testRequest.options.body).node, 'old');
   assert.equal(JSON.parse(testRequest.options.body).type, 'AAAA');
+  assert.equal(JSON.parse(testRequest.options.body).detailed, true);
   assert.match(elements.get('test-result').textContent, /NXDOMAIN for example.com \(AAAA\)/);
+  assert.match(elements.get('test-result').textContent, /Published list matches example.com exactly/);
+  assert.match(elements.get('test-result').textContent, /device last reported a different list/);
+  assert.match(elements.get('test-result').textContent, /source A, source B/);
+  assert.match(elements.get('test-result').textContent, /was allowlisted/);
+  elements.get('test-detailed').checked = false;
+  await elements.get('test-form').listeners.submit({preventDefault() {}});
+  assert.equal(JSON.parse(requests.filter(request => request.url.endsWith('/test-domain')).at(-1).options.body).detailed, false);
+  assert.doesNotMatch(elements.get('test-result').textContent, /Published list matches/);
   await versionBadge(rows[1]).listeners.click();
   const targeted = requests.find(request => request.url.endsWith('/update-device'));
   assert.equal(targeted.options.method, 'POST');

@@ -9,15 +9,12 @@ esp32:
     - name: dnshole
       type: data
       subtype: 0x40
-      size: 0x10000
-    - name: dnshole_b
-      type: data
-      subtype: 0x41
-      size: 0x10000
+      size: 0x20000
 wifi:
   ssid: test-network
   password: test-password
 api:
+  reboot_timeout: 0s
 external_components:
   - source:
       type: local

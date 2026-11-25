@@ -17,10 +17,59 @@ import service
 from catalog import CATALOGS, HAGEZI
 
 
-NODE_STATUS = {"list_sha256": None, "update_state": "idle"}
+NODE_STATUS = {"list_sha256": None, "update_state": "idle", "list_slot_capacity": 0}
 
 
 class ContractTests(unittest.TestCase):
+    def test_parent_domain_reduction_across_sources_and_allowlist(self):
+        config = {"advertised_url": "http://example.com:8080", "sources": [
+            {"url": "https://one.example/list", "required": True},
+            {"url": "https://two.example/list", "required": True}],
+            "allowlist": ["allowed.example.org"]}
+        source_lines = [
+            ["Deep.Child.Example.com.", "notexample.com", "child.allowed.example.org"],
+            ["example.com", "child.example.com", "allowed.example.org"],
+        ]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(service, "MIN_COUNT", 1):
+            g = service.Generator(config, tmp)
+            with patch.object(service, "fetch", side_effect=source_lines):
+                self.assertTrue(g.refresh(), g.error)
+            blob = (Path(tmp) / (g.manifest["sha256"] + ".bin")).read_bytes()
+            names = set(service.blocklist_format.decode(blob, service.normalize))
+            self.assertEqual(names, {"example.com", "notexample.com", "allowed.example.org"})
+            self.assertEqual(g.manifest["count"], len(names))
+            self.assertEqual(g.history[-1]["count"], len(names))
+            result = g.explain_published_domain("deep.child.example.com", g.manifest["sha256"])
+            self.assertEqual(result["matched_domain"], "example.com")
+            self.assertEqual(result["domain_sources"], ["custom source 1"])
+            self.assertEqual(result["sources"], ["custom source 2"])
+
+            # The minimum applies to accepted input, before redundant names are removed.
+            with patch.object(service, "MIN_COUNT", 2):
+                reduced = service.build_blob(["example.com", "sub.example.com"], [])
+            self.assertEqual(list(service.blocklist_format.decode(reduced, service.normalize)), ["example.com"])
+
+    def test_allowlisted_subdomain_preserves_block_rules_and_requests_update(self):
+        config = {"advertised_url": "http://example.com:8080", "sources": [
+            {"url": "https://one.example/list", "required": True}],
+            "allowlist": ["Allowed.Sub.Example.COM."]}
+        lines = ["example.com", "sub.example.com", "allowed.sub.example.com",
+                 "child.allowed.sub.example.com", "sibling.sub.example.com", "notexample.com"]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(service, "MIN_COUNT", 1):
+            g = service.Generator(config, tmp)
+            with patch.object(service, "fetch", return_value=lines), patch.object(g, "request_node_reports") as request:
+                self.assertTrue(g.refresh(), g.error)
+                request.assert_called_once_with(update=True)
+            blob = (Path(tmp) / (g.manifest["sha256"] + ".bin")).read_bytes()
+            blocked, allowed = service.blocklist_format.decode_sections(blob, service.normalize)
+            self.assertEqual(set(blocked), {"example.com", "notexample.com"})
+            self.assertEqual(allowed, ["allowed.sub.example.com"])
+            self.assertEqual(g.explain_published_domain("child.allowed.sub.example.com", None)["status"], "allowed")
+            self.assertEqual(g.explain_published_domain("sibling.sub.example.com", None)["status"], "matched")
+            with patch.object(service, "fetch", side_effect=OSError("offline")), patch.object(g, "request_node_reports") as request:
+                self.assertFalse(g.refresh())
+                request.assert_not_called()
+
     def test_signed_publications_increment_and_detect_tampering(self):
         from cryptography.exceptions import InvalidSignature
         from cryptography.hazmat.primitives import hashes
@@ -122,9 +171,9 @@ class ContractTests(unittest.TestCase):
             with patch.object(service, "fetch", side_effect=AssertionError("empty selection must not download")):
                 self.assertTrue(g.refresh(), g.error)
             manifest = g.manifest
-            self.assertEqual((manifest["count"], manifest["size"]), (0, 16))
+            self.assertEqual((manifest["count"], manifest["size"]), (0, 44))
             blob = (Path(tmp) / (manifest["sha256"] + ".bin")).read_bytes()
-            self.assertEqual(blob.hex(), "44485032000000000000000000000000")
+            self.assertEqual(service.blocklist_format.decode_sections(blob, service.normalize), ([], []))
             self.assertEqual(list(service.blocklist_format.decode(blob, service.normalize)), [])
             restored = service.Generator(config, tmp)
             self.assertEqual(restored.manifest, manifest)
@@ -238,17 +287,11 @@ class ContractTests(unittest.TestCase):
                 admin.server_close()
                 thread.join()
 
-    def test_legacy_settings_migrate_once_and_retained_config_takes_precedence(self):
+    def test_settings_are_loaded_only_from_config_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             data, config = Path(tmp) / "data", Path(tmp) / "app_config"
-            legacy = {"hagezi": {"multi_list": "Light", "popup_ads": True}, "sources": [], "allowlist": []}
-            service.Generator({}, data).save_settings(legacy)
-            migrated = service.Generator({}, data, config)
-            self.assertEqual(migrated.settings, legacy)
-            self.assertEqual(json.loads((config / "settings.json").read_text(encoding="utf-8")), legacy)
-            updated = {"hagezi": {}, "sources": [], "allowlist": []}
-            migrated.save_settings(updated)
-            self.assertEqual(service.Generator({}, data, config).settings, updated)
+            service.Generator({}, data).save_settings({"hagezi": {"popup_ads": True}, "sources": [], "allowlist": []})
+            self.assertEqual(service.Generator({}, data, config).settings["hagezi"], {})
 
     def test_domain_query_and_admin_endpoint(self):
         with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as dns:
@@ -291,6 +334,67 @@ class ContractTests(unittest.TestCase):
             finally:
                 responder.join(); server.shutdown(); server.server_close(); thread.join()
 
+    def test_detailed_domain_query(self):
+        with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as dns, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as diag:
+            dns.bind(("127.0.0.1", 0)); diag.bind(("127.0.0.1", 0))
+            dns.settimeout(3); diag.settimeout(3)
+            g = service.Generator({}, tmp)
+            g.record_node({**NODE_STATUS, "node": "device", "firmware": None, "dns_port": dns.getsockname()[1], "partitions": [], "refresh_port": diag.getsockname()[1], "refresh_token": "a" * 32, "can_update": False, "can_test_detail": True}, "127.0.0.1")
+            def respond():
+                for invalid in (False, True):
+                    packet, peer = dns.recvfrom(1024)
+                    dns.sendto(packet[:2] + struct.pack("!HHHHH", 0x8183, 1, 0, 0, 0) + packet[12:], peer)
+                    request, peer = diag.recvfrom(1024)
+                    prefix, token, nonce, domain = request.decode().split(" ")
+                    self.assertEqual((prefix, token, domain), ("DNSHOLE_TEST_V1", "a" * 32, "ads.example.com"))
+                    diag.sendto(f"DNSHOLE_TEST_V1 {'0' * 16 if invalid else nonce} blocked {'b' * 64}".encode(), peer)
+            thread = threading.Thread(target=respond, daemon=True); thread.start()
+            try:
+                result = g.test_domain("device", "ads.example.com", detailed=True)
+                self.assertEqual(result["diagnostic"], {"decision": "blocked", "list_sha256": "b" * 64})
+                self.assertEqual(g.test_domain("device", "ads.example.com", detailed=True)["diagnostic"], {"error": "Device did not respond to the detailed test."})
+            finally:
+                thread.join()
+
+    def test_published_domain_explanation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            blob = service.blocklist_format.encode_with_allowlist({"example.com", "sub.example.com", "other.net"}, set())
+            digest = service.hashlib.sha256(blob).hexdigest()
+            (g.directory / (digest + ".bin")).write_bytes(blob)
+            g.manifest = {"sha256": digest, "size": len(blob)}
+            result = g.explain_published_domain("deep.sub.example.com", digest)
+            self.assertEqual(result["matched_domain"], "sub.example.com")
+            self.assertEqual(result["device_list"], "current")
+            self.assertEqual(g.explain_published_domain("example.com", "f" * 64)["device_list"], "different")
+            self.assertEqual(g.explain_published_domain("unrelated.com", None)["status"], "not_matched")
+            (g.directory / (digest + ".bin")).write_bytes(b"corrupt")
+            self.assertEqual(g.explain_published_domain("example.com", digest)["status"], "unavailable")
+
+    def test_provenance_tracks_overlaps_allowlist_and_publication(self):
+        config = {"advertised_url": "http://example.com:8080", "sources": [
+            {"url": "https://one.example/list", "required": True},
+            {"url": "https://two.example/list", "required": True}],
+            "allowlist": ["child.example.com"]}
+        lines = [f"d{i}.example.net" for i in range(10000)] + ["example.com", "child.example.com"]
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator(config, tmp)
+            with patch.object(service, "fetch", return_value=lines):
+                self.assertTrue(g.refresh(), g.error)
+            digest = g.manifest["sha256"]
+            result = g.explain_published_domain("child.example.com", digest)
+            self.assertEqual(result["matched_domain"], "example.com")
+            self.assertEqual(result["status"], "allowed")
+            self.assertEqual(result["sources"], ["custom source 1", "custom source 2"])
+            self.assertTrue(result["allowlisted"])
+            restored = service.Generator(config, tmp)
+            self.assertEqual(restored.explain_published_domain("child.example.com", digest)["sources"], result["sources"])
+            previous = g.manifest.copy()
+            with patch.object(service, "fetch", side_effect=OSError("offline")):
+                self.assertFalse(g.refresh())
+            self.assertEqual(g.manifest, previous)
+            self.assertEqual(g.explain_published_domain("child.example.com", digest)["sources"], result["sources"])
+
     def test_partition_reports_and_feasibility(self):
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator({}, tmp)
@@ -298,32 +402,23 @@ class ContractTests(unittest.TestCase):
             def report(name, size):
                 return {**NODE_STATUS, "node": name, "firmware": None, "dns_port": 53, "partitions": [{"name": "dnshole", "type": 1,
                         "subtype": 64, "offset": 65536, "size": size}]}
-            g.record_node(report("small", 99))
-            g.record_node(report("exact", 100))
-            statuses = {entry["node"]: entry for entry in g.node_status()}
-            self.assertFalse(statuses["small"]["fits"])
-            self.assertTrue(statuses["exact"]["fits"])
-            self.assertFalse(statuses["small"]["single_slot_fits"])
-            self.assertTrue(statuses["exact"]["single_slot_fits"])
-            self.assertIsNone(statuses["exact"]["dual_slot_fits"])
-            two_slots = report("two", 100)
-            two_slots["partitions"].append({**two_slots["partitions"][0], "name": "dnshole_b", "size": 99})
-            g.record_node(two_slots)
-            two = next(node for node in g.node_status() if node["node"] == "two")
-            self.assertTrue(two["single_slot_fits"])
-            self.assertFalse(two["dual_slot_fits"])
-            two_slots["partitions"][1]["size"] = 100
-            g.record_node(two_slots)
-            self.assertTrue(next(node for node in g.node_status() if node["node"] == "two")["dual_slot_fits"])
-            g.record_node(report("large", service.blocklist_format.MAX_BLOB_SIZE + 1))
-            g.manifest = {"size": service.blocklist_format.MAX_BLOB_SIZE + 1}
-            self.assertFalse({entry["node"]: entry for entry in g.node_status()}["large"]["fits"])
-            g.manifest = {"size": 100}
-            g.record_node({**NODE_STATUS, "node": "missing", "firmware": None, "dns_port": 53, "partitions": []})
-            self.assertIsNone({entry["node"]: entry for entry in g.node_status()}["missing"]["fits"])
-            g.nodes["small"]["received"] -= 901
-            self.assertIsNone({entry["node"]: entry for entry in g.node_status()}["small"]["fits"])
-            g.manifest = None
+            split = {**report("split", 8192), "list_slot_capacity": 4096}
+            g.record_node(split)
+            with self.assertRaises(ValueError):
+                g.record_node({key: value for key, value in split.items() if key != "list_slot_capacity"})
+            self.assertEqual(g.node_status()[0]["capacity"], 4096)
+            self.assertTrue(g.node_status()[0]["fits"])
+            g.manifest = {"size": 4097}
+            self.assertFalse(g.node_status()[0]["fits"])
+            for invalid in (-1, True, 4097, 8193):
+                with self.subTest(capacity=invalid), self.assertRaises(ValueError):
+                    g.record_node({**split, "list_slot_capacity": invalid})
+            g.record_node({**split, "list_slot_capacity": 0})
+            self.assertIsNone(g.node_status()[0]["fits"])
+            g.record_node({**split, "list_slot_capacity": 0,
+                           "partitions": split["partitions"] + [{**split["partitions"][0], "name": "dnshole_b"}]})
+            self.assertIsNone(g.node_status()[0]["fits"])
+            g.nodes["split"]["received"] -= 901
             self.assertIsNone(g.node_status()[0]["fits"])
             for invalid in ({**NODE_STATUS, "node": "<unsafe>", "firmware": None, "dns_port": 53, "partitions": []},
                             {**NODE_STATUS, "node": "node", "firmware": None, "dns_port": 53, "partitions": [{"name": "x"}]},
@@ -354,7 +449,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": [],
                       "component_version": "0.1.0", "list_installed_at": 1767225600}
-            for version, expected in (("0.0.9", True), ("0.1.0", False), ("0.10.0", False), (None, None)):
+            for version, expected in (("0.1.0", True), ("0.2.0", False), ("0.10.0", False), (None, None)):
                 with self.subTest(version=version):
                     g.record_node({**report, "component_version": version})
                     node = g.node_status()[0]
@@ -393,16 +488,16 @@ class ContractTests(unittest.TestCase):
             g.manifest = {"size": 100}
             def part(name, size, kind=1):
                 return {"name": name, "type": kind, "subtype": 64, "offset": 65536, "size": size}
-            g.record_node({**NODE_STATUS, "node": "one", "firmware": None, "dns_port": 53, "partitions": [part("dnshole_a", 120), part("dnshole_app", 1, 0)]})
+            g.record_node({**NODE_STATUS, "node": "one", "firmware": None, "dns_port": 53, "list_slot_capacity": 110, "partitions": [part("dnshole_a", 220), part("dnshole_app", 1, 0)]})
             g.record_node({**NODE_STATUS, "node": "two", "firmware": None, "dns_port": 53, "partitions": [part("dnshole_a", 200), part("dnshole_b", 90)]})
             g.record_node({**NODE_STATUS, "node": "many", "firmware": None, "dns_port": 53, "partitions": [part("dnshole_a", 200), part("dnshole_b", 200), part("dnshole_c", 200)]})
             g.record_node({**NODE_STATUS, "node": "case", "firmware": None, "dns_port": 53, "partitions": [part("DNShole_a", 200)]})
             statuses = {n["node"]: n for n in g.node_status()}
             self.assertIsNone(statuses["case"]["capacity"])
-            self.assertEqual(statuses["one"]["capacity"], 120)
+            self.assertEqual(statuses["one"]["capacity"], 110)
             self.assertTrue(statuses["one"]["fits"])
-            self.assertEqual(statuses["two"]["capacity"], 90)
-            self.assertFalse(statuses["two"]["fits"])
+            self.assertIsNone(statuses["two"]["capacity"])
+            self.assertIsNone(statuses["two"]["fits"])
             self.assertIsNone(statuses["many"]["capacity"])
             self.assertIsNone(statuses["many"]["fits"])
 
@@ -442,11 +537,11 @@ class ContractTests(unittest.TestCase):
             thread.start()
             try:
                 url = f"http://127.0.0.1:{server.server_port}/node-report"
-                body = json.dumps({**NODE_STATUS, "node": "esp-a", "firmware": None, "dns_port": 53, "partitions": [{"name": "dnshole", "type": 1,
+                body = json.dumps({**NODE_STATUS, "node": "esp-a", "firmware": None, "dns_port": 53, "list_slot_capacity": 32768, "partitions": [{"name": "dnshole", "type": 1,
                                    "subtype": 64, "offset": 65536, "size": 65536}]}).encode()
                 with urlopen(Request(url, data=body, method="POST")) as response:
                     self.assertEqual(response.status, 204)
-                self.assertEqual(g.node_status()[0]["capacity"], 65536)
+                self.assertEqual(g.node_status()[0]["capacity"], 32768)
                 for bad in (b'{}', b'x' * 8193):
                     with self.assertRaises(HTTPError) as error:
                         urlopen(Request(url, data=bad, method="POST"))
@@ -622,17 +717,19 @@ class ContractTests(unittest.TestCase):
         domains = [f"d{i}.example.com" for i in range(10001)]
         blob = service.build_blob(domains + domains, [domains[0]])
         values = list(service.blocklist_format.decode(blob, service.normalize))
-        self.assertEqual(len(values), 10000)
+        self.assertEqual(len(values), 10001)
         self.assertEqual(len(set(values)), len(values))
-        self.assertNotIn(domains[0], values)
+        self.assertIn(domains[0], values)
+        self.assertEqual(service.blocklist_format.decode_sections(blob, service.normalize)[1], [domains[0]])
         self.assertIn(domains[1], values)
 
     def test_format_vector_and_malformed_artifacts(self):
         fmt = service.blocklist_format
-        blob = fmt.encode({"example.com", "ads.example.com"})
-        self.assertEqual(blob.hex(), "4448503202000000010000000000000013000000000b636f6d2e6578616d706c650b042e616473")
+        section = fmt.encode({"example.com", "ads.example.com"})
+        blob = fmt.encode_with_allowlist({"example.com", "ads.example.com"}, set())
+        self.assertEqual(section.hex(), "4448503202000000010000000000000013000000000b636f6d2e6578616d706c650b042e616473")
         self.assertEqual(list(fmt.decode(blob, service.normalize)), ["example.com", "ads.example.com"])
-        for bad in (blob[:-1], blob + b"x", blob[:12] + b"\x01" + blob[13:], blob[:20] + b"\x01" + blob[21:]):
+        for bad in (blob[:-1], blob + b"x", section, blob[:12] + b"\x01" + blob[13:], blob[:24] + b"\x01" + blob[25:]):
             with self.assertRaises(ValueError):
                 list(fmt.decode(bad, service.normalize))
 
@@ -671,7 +768,7 @@ class ContractTests(unittest.TestCase):
             self.assertEqual((root / (digest + ".bin")).read_bytes(), legacy)
             with patch.object(service, "fetch", return_value=[f"d{i}.example.com" for i in range(10000)]):
                 self.assertTrue(g.refresh(), g.error)
-            self.assertEqual(g.manifest["format"], 2)
+            self.assertEqual(g.manifest["format"], 3)
             self.assertEqual(service.Generator(config, tmp).manifest, g.manifest)
 
     def test_distribution_http(self):

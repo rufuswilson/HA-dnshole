@@ -94,7 +94,7 @@ bool upstream_query(uint32_t address, uint16_t port, const DnsQuery &parsed,
 }  // namespace
 
 void serve_tcp_client(int client, const uint32_t *upstreams, size_t count, uint16_t upstream_port,
-                      uint8_t *query, uint8_t *response, TcpQueryHandler handler, void *context) {
+                      uint8_t *query, uint8_t *response, TcpQueryHandler handler, void *context, const TcpCacheHooks *cache) {
   if (!nonblocking(client)) return;
   for (unsigned i = 0; i < MAX_TCP_QUERIES; ++i) {
     int64_t now = now_ms();
@@ -107,9 +107,11 @@ void serve_tcp_client(int client, const uint32_t *upstreams, size_t count, uint1
     uint8_t *answer = query;
     size_t answer_len = query_len;
     if (action == TcpAction::FORWARD) {
-      bool ok = false;
+      bool ok = cache && cache->lookup(context, query, query_len, parsed, response, answer_len);
+      bool hit = ok;
       for (size_t j = 0; j < count && !ok; ++j)
         ok = upstream_query(upstreams[j], upstream_port, parsed, query, query_len, response, answer_len);
+      if (ok && !hit && cache) cache->insert(context, query, query_len, parsed, response, answer_len);
       if (ok) answer = response;
       else answer_len = local_response(query, parsed, 2);
     }

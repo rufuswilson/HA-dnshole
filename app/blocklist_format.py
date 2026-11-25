@@ -1,4 +1,4 @@
-"""Format 2: independently decodable blocks of prefix-compressed names."""
+"""Format 3 artifacts with independently decodable compressed name sections."""
 import struct
 
 MAGIC = b"DHP2"
@@ -36,8 +36,37 @@ def encode(domains):
     return blob
 
 
+def encode_with_allowlist(domains, allowlist):
+    blocked, allowed = encode(domains), encode(allowlist)
+    blob = struct.pack("<4sII", b"DHP3", len(blocked), len(allowed)) + blocked + allowed
+    if len(blob) > MAX_BLOB_SIZE:
+        raise ValueError("list exceeds node slot capacity")
+    return blob
+
+
+def sections(blob):
+    if len(blob) < 12 or len(blob) > MAX_BLOB_SIZE:
+        raise ValueError("invalid artifact size")
+    magic, blocked_size, allowed_size = HEADER.unpack_from(blob)
+    if magic != b"DHP3" or blocked_size < 16 or allowed_size < 16 or 12 + blocked_size + allowed_size != len(blob):
+        raise ValueError("invalid artifact header")
+    return blob[12:12 + blocked_size], blob[12 + blocked_size:]
+
+
+def decode_sections(blob, normalize):
+    blocked, allowed = sections(blob)
+    return list(_decode_section(blocked, normalize)), list(_decode_section(allowed, normalize))
+
+
 def decode(blob, normalize):
     """Validate the complete artifact and yield canonical, forward-order names."""
+    blocked, allowed = sections(blob)
+    yield from _decode_section(blocked, normalize)
+    for _ in _decode_section(allowed, normalize):
+        pass
+
+
+def _decode_section(blob, normalize):
     if len(blob) < HEADER.size or len(blob) > MAX_BLOB_SIZE:
         raise ValueError("invalid artifact size")
     magic, count, block_count = HEADER.unpack_from(blob)

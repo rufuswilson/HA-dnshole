@@ -1,4 +1,5 @@
 #include "dnshole.h"
+#include "flash_slots.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/application.h"
@@ -6,6 +7,9 @@
 #include "esp_random.h"
 #include "esp_ota_ops.h"
 #include "esp_image_format.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include <new>
 #include <fcntl.h>
 #include <errno.h>
 #include <stdio.h>
@@ -18,6 +22,27 @@ static const char *const TAG = "DNShole";
 static constexpr uint32_t TASK_STACK_BYTES = 8192;
 static constexpr uint32_t TIMEOUT_MS = 2000;
 static constexpr uint32_t REPORT_STACK_BYTES = 8192;
+
+bool PartitionReader::cache(uint32_t size, SemaphoreHandle_t mutex) {
+  if (!partition_ || !size || size > size_) return false;
+  auto *buffer = static_cast<uint8_t *>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!buffer) return false;
+  for (uint32_t offset = 0; offset < size;) {
+    size_t n = size - offset;
+    if (n > 4096) n = 4096;
+    if (esp_partition_read(partition_, base_ + offset, buffer + offset, n) != ESP_OK) {
+      heap_caps_free(buffer); return false;
+    }
+    offset += n;
+    vTaskDelay(1);
+  }
+  // Do not expose a partially filled buffer to concurrent lookups.
+  if (mutex) xSemaphoreTake(mutex, portMAX_DELAY);
+  clear_cache();
+  cache_ = buffer; cache_size_ = size;
+  if (mutex) xSemaphoreGive(mutex);
+  return true;
+}
 
 void FilteringSwitch::write_state(bool state) {
   parent_->set_filtering_enabled(state);
@@ -34,8 +59,7 @@ void DNShole::loop() {
   if (filtering_status_) filtering_status_->publish_state(listening_.load() && serving_.load() && filtering_enabled_.load());
   if (queries_sensor_) queries_sensor_->publish_state(queries_.load());
   if (blocked_sensor_) blocked_sensor_->publish_state(blocked_.load());
-  if (list_installed_sensor_ && list_mutex_) {
-    xSemaphoreTake(list_mutex_, portMAX_DELAY);
+  if (list_installed_sensor_ && list_mutex_ && xSemaphoreTake(list_mutex_, 0) == pdTRUE) {
     uint64_t installed = serving_ ? installed_time_ : 0;
     xSemaphoreGive(list_mutex_);
     if (!installed_time_published_ || installed != published_installed_time_) {
@@ -56,10 +80,17 @@ void DNShole::set_reporting(uint32_t host, uint16_t port) {
 }
 
 void DNShole::setup() {
+  void *memory = heap_caps_malloc(sizeof(NetworkBuffers), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!memory) { ESP_LOGE(TAG, "Cannot allocate internal DNS buffers"); mark_failed(); return; }
+  network_ = new (memory) NetworkBuffers();
   list_mutex_ = xSemaphoreCreateMutex();
   if (!list_mutex_) { ESP_LOGE(TAG, "Cannot create list mutex"); mark_failed(); return; }
   if (xTaskCreate(task_entry, "DNShole", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS) {
     ESP_LOGE(TAG, "Could not create DNS task");
+    mark_failed();
+  }
+  if (xTaskCreate(watchdog_task_entry, "dnshole_watchdog", 4096, this, 3, nullptr) != pdPASS) {
+    ESP_LOGE(TAG, "Could not create DNS watchdog task");
     mark_failed();
   }
   if (report_host_) {
@@ -78,6 +109,21 @@ void DNShole::dump_config() {
   ESP_LOGCONFIG(TAG, "DNShole prototype: UDP and TCP port %u, bounded DNS packets", port_);
 }
 void DNShole::task_entry(void *arg) { static_cast<DNShole *>(arg)->run(); vTaskDelete(nullptr); }
+void DNShole::watchdog_task_entry(void *arg) { static_cast<DNShole *>(arg)->watchdog_loop(); vTaskDelete(nullptr); }
+void DNShole::watchdog_loop() {
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(5000));
+    uint32_t now = static_cast<uint32_t>(xTaskGetTickCount());
+    bool stalled = (udp_started_.load() && static_cast<int32_t>(now - udp_heartbeat_.load()) > static_cast<int32_t>(pdMS_TO_TICKS(60000))) ||
+        (tcp_started_.load() && static_cast<int32_t>(now - tcp_heartbeat_.load()) > static_cast<int32_t>(pdMS_TO_TICKS(60000)));
+    for (size_t i = 0; i < TCP_WORKERS; ++i)
+      stalled = stalled || (tcp_busy_[i].load() && static_cast<int32_t>(now - tcp_busy_since_[i].load()) > static_cast<int32_t>(pdMS_TO_TICKS(600000)));
+    if (stalled) {
+      ESP_LOGE(TAG, "DNS task stalled; restarting device");
+      esp_restart();
+    }
+  }
+}
 void DNShole::report_task_entry(void *arg) { static_cast<DNShole *>(arg)->report_loop(); vTaskDelete(nullptr); }
 
 static bool wait_socket(int fd, bool writing, TickType_t started) {
@@ -133,11 +179,52 @@ void DNShole::report_loop() {
       int ready = select(fd + 1, &readfds, nullptr, nullptr, &timeout);
       if (ready == 0) continue;
       if (ready < 0) { close(fd); fd = -1; report_listening_ = false; break; }
-      char message[64];
-      int n = recv(fd, message, sizeof(message), 0);
+      char message[322];
+      sockaddr_in peer{}; socklen_t peer_len = sizeof(peer);
+      int n = recvfrom(fd, message, sizeof(message) - 1, 0, reinterpret_cast<sockaddr *>(&peer), &peer_len);
+      if (n > 0) message[n] = 0;
       elapsed = xTaskGetTickCount() - started;
       const char report_prefix[] = "DNSHOLE_REPORT_V1 ";
       const char update_prefix[] = "DNSHOLE_UPDATE_V1 ";
+      const char test_prefix[] = "DNSHOLE_TEST_V1 ";
+      const size_t prefix_len = sizeof(test_prefix) - 1;
+      if (n > static_cast<int>(prefix_len + 32 + 1 + 16 + 1) && n <= static_cast<int>(prefix_len + 32 + 1 + 16 + 1 + 253) &&
+          !memcmp(message, test_prefix, prefix_len) &&
+          !memcmp(message + prefix_len, report_token_, 32) &&
+          message[prefix_len + 32] == ' ' && message[prefix_len + 49] == ' ') {
+        char *nonce = message + prefix_len + 33;
+        char *domain = message + prefix_len + 50;
+        bool valid = strlen(domain) <= 253;
+        for (unsigned i = 0; i < 16; ++i)
+          if (!((nonce[i] >= '0' && nonce[i] <= '9') || (nonce[i] >= 'a' && nonce[i] <= 'f'))) valid = false;
+        for (const char *p = domain; *p; ++p)
+          if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '.' || *p == '-' || *p == '_')) valid = false;
+        if (valid) {
+          nonce[16] = 0;
+          const char *decision;
+          char digest[65] = "-";
+          xSemaphoreTake(list_mutex_, portMAX_DELAY);
+          bool enabled = filtering_enabled_.load();
+          bool serving = serving_ && active_ >= 0;
+          Match match = serving && enabled ? stores_[active_].match(domain) : Match::NO;
+          if (match == Match::ERROR) {
+            serving_ = false; report_requested_.store(true);
+            decision = "error";
+          } else if (!enabled) decision = "disabled";
+          else if (!serving) decision = "no_list";
+          else decision = match == Match::YES ? "blocked" : "forwarded";
+          if (serving && digest_known_) {
+            static const char hex[] = "0123456789abcdef";
+            for (size_t i = 0; i < 32; ++i) { digest[i * 2] = hex[active_digest_[i] >> 4]; digest[i * 2 + 1] = hex[active_digest_[i] & 15]; }
+            digest[64] = 0;
+          }
+          xSemaphoreGive(list_mutex_);
+          char response[128];
+          int length = snprintf(response, sizeof(response), "DNSHOLE_TEST_V1 %s %s %s", nonce, decision, digest);
+          if (length > 0 && static_cast<size_t>(length) < sizeof(response))
+            sendto(fd, response, length, 0, reinterpret_cast<sockaddr *>(&peer), peer_len);
+        }
+      }
       if (n == static_cast<int>(sizeof(report_prefix) - 1 + 32) &&
           !memcmp(message, report_prefix, sizeof(report_prefix) - 1) &&
           !memcmp(message + sizeof(report_prefix) - 1, report_token_, 32)) {
@@ -175,7 +262,7 @@ bool DNShole::send_report() {
   uint8_t update_state = update_state_.load();
   const char *update_status = update_state == 1 ? "updating" : update_state == 2 ? "error" : "idle";
   int used = report_listening_
-      ? snprintf(body, sizeof(body), "{\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"refresh_port\":%u,\"refresh_token\":\"%s\",\"can_update\":%s,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_), static_cast<unsigned>(report_listen_port_), report_token_, update_url_ ? "true" : "false")
+      ? snprintf(body, sizeof(body), "{\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"refresh_port\":%u,\"refresh_token\":\"%s\",\"can_update\":%s,\"can_test_detail\":true,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_), static_cast<unsigned>(report_listen_port_), report_token_, can_update_.load() ? "true" : "false")
       : snprintf(body, sizeof(body), "{\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_));
   if (used < 0 || static_cast<size_t>(used) >= sizeof(body)) return false;
   unsigned count = 0;
@@ -230,6 +317,10 @@ bool DNShole::send_report() {
                    COMPONENT_VERSION, static_cast<unsigned long long>(installed));
   if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
   used += n;
+  n = snprintf(body + used, sizeof(body) - used, ",\"list_slot_capacity\":%lu",
+               static_cast<unsigned long>(reported_slot_capacity_.load()));
+  if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
+  used += n;
   if (static_cast<size_t>(used) + 1 >= sizeof(body)) return false;
   body[used++] = '}'; body[used] = 0;
   char header[192];
@@ -258,6 +349,24 @@ bool DNShole::send_report() {
   if (ok) ok = !memcmp(response, "HTTP/1.0 204", 12) || !memcmp(response, "HTTP/1.1 204", 12);
   close(fd);
   return ok;
+}
+
+bool DNShole::cache_lookup(void *context, const uint8_t *query, size_t query_len, const DnsQuery &parsed,
+                           uint8_t *response, size_t &response_len) {
+  auto *self = static_cast<DNShole *>(context);
+  if (!self->dns_cache_.capacity()) return false;
+  xSemaphoreTake(self->cache_mutex_, portMAX_DELAY);
+  bool hit = self->dns_cache_.lookup(query, query_len, parsed, uint64_t(esp_timer_get_time()) / 1000000, response, response_len);
+  xSemaphoreGive(self->cache_mutex_);
+  return hit;
+}
+void DNShole::cache_insert(void *context, const uint8_t *query, size_t query_len, const DnsQuery &parsed,
+                           const uint8_t *response, size_t response_len) {
+  auto *self = static_cast<DNShole *>(context);
+  if (!self->dns_cache_.capacity()) return;
+  xSemaphoreTake(self->cache_mutex_, portMAX_DELAY);
+  self->dns_cache_.insert(query, query_len, parsed, response, response_len, uint64_t(esp_timer_get_time()) / 1000000);
+  xSemaphoreGive(self->cache_mutex_);
 }
 
 void DNShole::tcp_task_entry(void *arg) { static_cast<DNShole *>(arg)->tcp_loop(); vTaskDelete(nullptr); }
@@ -291,12 +400,16 @@ void DNShole::tcp_worker_entry(void *arg) { static_cast<DNShole *>(arg)->tcp_wor
 void DNShole::tcp_worker() {
   unsigned index = tcp_buffer_index_.fetch_add(1);
   if (index >= TCP_WORKERS) return;
-  auto &buffers = tcp_buffers_[index];
+  auto &buffers = network_->tcp[index];
   for (;;) {
     int client;
     if (xQueueReceive(tcp_queue_, &client, portMAX_DELAY) != pdTRUE) continue;
-    serve_tcp_client(client, upstream_, upstream_count_, 53, buffers.query, buffers.response, tcp_query, this);
+    tcp_busy_since_[index].store(xTaskGetTickCount());
+    tcp_busy_[index].store(true);
+    static const TcpCacheHooks cache{cache_lookup, cache_insert};
+    serve_tcp_client(client, upstream_, upstream_count_, 53, buffers.query, buffers.response, tcp_query, this, &cache);
     close(client);
+    tcp_busy_[index].store(false);
   }
 }
 void DNShole::tcp_loop() {
@@ -309,6 +422,7 @@ void DNShole::tcp_loop() {
   }
   if (!workers) { ESP_LOGE(TAG, "No DNS TCP workers available"); return; }
   for (;;) {
+    tcp_heartbeat_.store(xTaskGetTickCount());
     int listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in local{}; local.sin_family = AF_INET; local.sin_port = htons(port_);
     local.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -320,6 +434,12 @@ void DNShole::tcp_loop() {
       continue;
     }
     for (;;) {
+      tcp_heartbeat_.store(xTaskGetTickCount());
+      fd_set readfds; FD_ZERO(&readfds); FD_SET(listener, &readfds);
+      timeval timeout{1, 0};
+      int ready = select(listener + 1, &readfds, nullptr, nullptr, &timeout);
+      if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
+      if (ready < 0) break;
       int client = accept(listener, nullptr, nullptr);
       if (client < 0) {
         if (errno == EINTR) continue;
@@ -343,23 +463,51 @@ void DNShole::run() {
     const esp_partition_t *part = esp_partition_get(it);
     if (part && strncmp(part->label, "dnshole", 7) == 0) {
       ++matching;
-      // Sort by label so partition-table order does not change slot selection.
-      if (!slots_[0] || strcmp(part->label, slots_[0]->label) < 0) {
-        slots_[1] = slots_[0]; slots_[0] = part;
-      } else if (!slots_[1] || strcmp(part->label, slots_[1]->label) < 0) slots_[1] = part;
+      if (matching == 1) slots_[0] = part;
     }
     it = esp_partition_next(it);
   }
-  if (matching > 2) {
-    ESP_LOGE(TAG, "Found more than two dnshole* data partitions; list storage disabled");
+  if (matching > 1) {
+    ESP_LOGE(TAG, "Found multiple dnshole* data partitions; list storage disabled");
     slots_[0] = slots_[1] = nullptr;
   }
-  if (slots_[0]) ESP_LOGI(TAG, "List slot 0: %s", slots_[0]->label);
-  if (slots_[1]) ESP_LOGI(TAG, "List slot 1: %s", slots_[1]->label);
-  readers_[0].set(slots_[0]); readers_[1].set(slots_[1]);
+  if (matching == 1 && slots_[0]) {
+    // Two equal, independently erasable regions. Leave any trailing sector unused.
+    uint32_t half = split_slot_capacity(slots_[0]->size, slots_[0]->address);
+    if (half) {
+      slots_[1] = slots_[0];
+      slot_size_[0] = slot_size_[1] = half;
+      slot_base_[1] = half;
+    }
+  }
+  for (int i = 0; i < 2; ++i) {
+    readers_[i].set(slots_[i], slot_base_[i], slot_size_[i]);
+    if (slots_[i] && slot_size_[i]) ESP_LOGI(TAG, "List slot %d: %s + %u, capacity %u", i, slots_[i]->label,
+                                               static_cast<unsigned>(slot_base_[i]), static_cast<unsigned>(slot_size_[i]));
+  }
   load_active();
+  can_update_.store(update_url_ && slots_[0] && slots_[1] && slot_size_[0] && slot_size_[1] &&
+                    !slots_[0]->encrypted && !slots_[1]->encrypted);
+  reported_slot_capacity_.store(can_update_.load() ? (slot_size_[0] < slot_size_[1] ? slot_size_[0] : slot_size_[1]) : 0);
   uint8_t digest[32];
   bool known = active_ >= 0 && hash_slot(active_, digest);
+  const size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  const uint32_t list_size = active_ >= 0 ? stores_[active_].size() : 0;
+  const size_t cache_target = DnsCache::target_for_space(free_psram, list_size);
+  if (active_ >= 0 && readers_[active_].cache(list_size))
+    ESP_LOGI(TAG, "Cached active blocklist in PSRAM");
+  // Allocate after the blocklist so answer caching never prevents its initial PSRAM load.
+  cache_mutex_ = xSemaphoreCreateMutex();
+  if (cache_mutex_) {
+    dns_cache_.initialize([](size_t bytes, void *) -> void * {
+      return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }, nullptr, cache_target);
+  }
+  if (dns_cache_.capacity())
+    ESP_LOGI(TAG, "DNS answer cache: %u entries in PSRAM (%u bytes)",
+             static_cast<unsigned>(dns_cache_.capacity()),
+             static_cast<unsigned>(dns_cache_.capacity() * DnsCache::bytes_per_entry()));
+  else ESP_LOGI(TAG, "DNS answer cache unavailable; forwarding normally");
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
   serving_ = active_ >= 0;
   digest_known_ = known;
@@ -371,6 +519,8 @@ void DNShole::run() {
     ESP_LOGE(TAG, "Could not create update task");
   if (active_ >= 0) ESP_LOGI(TAG, "Validated %u domains (%u bytes)", (unsigned) stores_[active_].count(), (unsigned) stores_[active_].size());
   else ESP_LOGW(TAG, "No valid list; queries will be forwarded without filtering");
+  tcp_heartbeat_.store(xTaskGetTickCount());
+  tcp_started_.store(true);
   if (xTaskCreate(tcp_task_entry, "dnshole_tcp", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS)
     ESP_LOGE(TAG, "Could not create DNS TCP task");
   int listener = -1;
@@ -393,7 +543,14 @@ void DNShole::run() {
     size_t length = local_response(request.query, request.parsed, 2);
     sendto(listener, request.query, length, 0, reinterpret_cast<sockaddr *>(&request.client), request.client_len);
   };
+  udp_heartbeat_.store(xTaskGetTickCount());
+  udp_started_.store(true);
+  auto &requests_ = network_->requests;
+  auto &query_ = network_->query;
+  auto &response_ = network_->response;
+  auto &domain_ = network_->domain;
   for (;;) {
+    udp_heartbeat_.store(xTaskGetTickCount());
     if (listener < 0) {
       listener = udp_socket();
       sockaddr_in local{}; local.sin_family = AF_INET; local.sin_port = htons(port_); local.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -436,16 +593,21 @@ void DNShole::run() {
             size_t length = local_response(query_, parsed, 3);
             sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
           } else if (match == Match::NO) {
-            UdpRequest *free = nullptr;
-            for (auto &request : requests_) if (request.fd < 0) { free = &request; break; }
-            if (!free) {
-              size_t length = local_response(query_, parsed, 2);
-              sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
+            size_t cached_len = 0;
+            if (cache_lookup(this, query_, query_len, parsed, response_, cached_len)) {
+              sendto(listener, response_, cached_len, 0, reinterpret_cast<sockaddr *>(&client), client_len);
             } else {
-              free->client = client; free->client_len = client_len;
-              free->query_len = query_len; free->parsed = parsed; free->next_upstream = 0;
-              memcpy(free->query, query_, query_len);
-              if (!try_next_upstream(*free)) send_failure(*free);
+              UdpRequest *free = nullptr;
+              for (auto &request : requests_) if (request.fd < 0) { free = &request; break; }
+              if (!free) {
+                size_t length = local_response(query_, parsed, 2);
+                sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
+              } else {
+                free->client = client; free->client_len = client_len;
+                free->query_len = query_len; free->parsed = parsed; free->next_upstream = 0;
+                memcpy(free->query, query_, query_len);
+                if (!try_next_upstream(*free)) send_failure(*free);
+              }
             }
           }
         }
@@ -459,8 +621,10 @@ void DNShole::run() {
       bool failed = received < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
       if (complete || expired || failed) {
         close(request.fd); request.fd = -1;
-        if (complete) sendto(listener, response_, received, 0, reinterpret_cast<sockaddr *>(&request.client), request.client_len);
-        else if (!try_next_upstream(request)) send_failure(request);
+        if (complete) {
+          cache_insert(this, request.query, request.query_len, request.parsed, response_, static_cast<size_t>(received));
+          sendto(listener, response_, received, 0, reinterpret_cast<sockaddr *>(&request.client), request.client_len);
+        } else if (!try_next_upstream(request)) send_failure(request);
       }
     }
     vTaskDelay(pdMS_TO_TICKS(10));

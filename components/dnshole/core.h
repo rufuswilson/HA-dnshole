@@ -16,9 +16,9 @@ class Reader {
 };
 
 enum class Match { ERROR, NO, YES };
-class Store {
+class NameStore {
  public:
-  explicit Store(Reader &reader) : reader_(reader) {}
+  explicit NameStore(Reader &reader) : reader_(reader) {}
   bool validate();
   Match match(const char *name);
   uint32_t size() const { return size_; }
@@ -35,6 +35,34 @@ class Store {
   char name_[MAX_NAME + 1]{};
   char last_[MAX_NAME + 1]{};
   char target_[MAX_NAME + 1]{};
+};
+
+class SliceReader : public Reader {
+ public:
+  explicit SliceReader(Reader &reader) : reader_(reader) {}
+  void set(uint32_t offset, uint32_t length) { offset_ = offset; length_ = length; }
+  uint32_t capacity() const override { return length_; }
+  bool read(uint32_t offset, void *out, size_t length) override {
+    return offset <= length_ && length <= length_ - offset && reader_.read(offset_ + offset, out, length);
+  }
+ private:
+  Reader &reader_;
+  uint32_t offset_{0}, length_{0};
+};
+
+class Store {
+ public:
+  explicit Store(Reader &reader) : reader_(reader), blocks_reader_(reader), allows_reader_(reader), blocks_(blocks_reader_), allows_(allows_reader_) {}
+  bool validate();
+  Match match(const char *name);
+  uint32_t size() const { return size_; }
+  uint32_t count() const { return blocks_.count(); }
+  uint32_t format() const { return format_; }
+ private:
+  Reader &reader_;
+  SliceReader blocks_reader_, allows_reader_;
+  NameStore blocks_, allows_;
+  uint32_t size_{0}, format_{0};
 };
 
 constexpr size_t MAX_DNS_PACKET = 1232;
