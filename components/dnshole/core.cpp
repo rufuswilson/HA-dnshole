@@ -1,5 +1,6 @@
 #include "core.h"
 #include <string.h>
+#include <initializer_list>
 
 namespace esphome { namespace DNShole {
 bool NameStore::read32(uint32_t offset, uint32_t &out) {
@@ -115,10 +116,74 @@ Match NameStore::match(const char *name) {
   }
   return Match::NO;
 }
+bool Store::hash_value(uint32_t index, uint64_t &value) {
+  uint8_t bytes[8];
+  if (!reader_.read(12 + index * hash_width_, bytes, hash_width_)) return false;
+  value = 0;
+  for (unsigned i = 0; i < hash_width_; ++i) value |= uint64_t(bytes[i]) << (8 * i);
+  return true;
+}
+Match Store::hash_match(const char *name, bool allowed) {
+  size_t len = strlen(name);
+  if (!len || len > MAX_NAME) return Match::NO;
+  size_t label = 0, labels = 0; bool ip = true;
+  for (size_t i = 0; i <= len; ++i) {
+    unsigned char c = name[i];
+    if (!c || c == '.') {
+      if (!label || label > 63) return Match::NO;
+      if (label > 3) ip = false;
+      ++labels; label = 0;
+    } else {
+      if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+      if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || (label && c == '-'))) return Match::NO;
+      if (c < '0' || c > '9') ip = false;
+      ++label;
+    }
+  }
+  if (labels < 2 || (labels == 4 && ip)) return Match::NO;
+  for (size_t start = 0; start < len; ++start) {
+    if (start && name[start - 1] != '.') continue;
+    if (!strchr(name + start, '.')) continue;
+    uint64_t hash = UINT64_C(0xcbf29ce484222325);
+    for (size_t i = start; i < len; ++i) {
+      unsigned char c = name[i];
+      if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+      hash = (hash ^ c) * UINT64_C(0x100000001b3);
+    }
+    if (hash_width_ == 5) hash &= UINT64_C(0xffffffffff);
+    uint32_t base = allowed ? hash_block_count_ : 0;
+    uint32_t lo = 0, hi = allowed ? hash_allow_count_ : hash_block_count_;
+    while (lo < hi) {
+      uint32_t mid = lo + (hi - lo) / 2; uint64_t value;
+      if (!hash_value(base + mid, value)) return Match::ERROR;
+      if (value < hash) lo = mid + 1; else hi = mid;
+    }
+    uint32_t count = allowed ? hash_allow_count_ : hash_block_count_;
+    if (lo < count) { uint64_t value; if (!hash_value(base + lo, value)) return Match::ERROR; if (value == hash) return Match::YES; }
+  }
+  return Match::NO;
+}
 bool Store::validate() {
   size_ = format_ = 0;
   uint8_t header[12];
-  if (reader_.capacity() < 16 || !reader_.read(0, header, 4)) return false;
+  if (reader_.capacity() < 12 || !reader_.read(0, header, sizeof(header))) return false;
+  if (!memcmp(header, "DH40", 4) || !memcmp(header, "DH64", 4)) {
+    auto number = [](const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; };
+    hash_width_ = header[2] == '4' ? 5 : 8;
+    hash_block_count_ = number(header + 4); hash_allow_count_ = number(header + 8);
+    if (hash_block_count_ > MAX_COUNT || hash_allow_count_ > MAX_COUNT) return false;
+    uint64_t size = 12 + uint64_t(hash_width_) * (hash_block_count_ + hash_allow_count_);
+    if (size > MAX_BLOB || size > reader_.capacity()) return false;
+    uint32_t base = 0;
+    for (uint32_t count : {hash_block_count_, hash_allow_count_}) {
+      uint64_t previous = 0;
+      for (uint32_t i = 0; i < count; ++i) {
+        uint64_t value; if (!hash_value(base + i, value) || (i && value <= previous)) return false; previous = value;
+      }
+      base += count;
+    }
+    size_ = static_cast<uint32_t>(size); format_ = hash_width_ == 5 ? 4 : 5; return true;
+  }
   if (memcmp(header, "DHP3", 4) || !reader_.read(0, header, sizeof(header))) return false;
   auto number = [](const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; };
   uint32_t block_size = number(header + 4), allow_size = number(header + 8);
@@ -130,10 +195,10 @@ bool Store::validate() {
 }
 Match Store::match(const char *name) {
   if (!format_) return Match::ERROR;
-  Match allowed = allows_.match(name);
+  Match allowed = format_ == 3 ? allows_.match(name) : hash_match(name, true);
   if (allowed == Match::ERROR) return Match::ERROR;
   if (allowed == Match::YES) return Match::NO;
-  return blocks_.match(name);
+  return format_ == 3 ? blocks_.match(name) : hash_match(name, false);
 }
 bool parse_query(const uint8_t *p, size_t n, char *domain, size_t cap, DnsQuery &q) {
   q = DnsQuery{};

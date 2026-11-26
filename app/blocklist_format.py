@@ -104,3 +104,61 @@ def _decode_section(blob, normalize):
             previous = last = name
         if pos != end:
             raise ValueError("trailing block data")
+
+
+def fnv1a(name, bits):
+    value = 0xcbf29ce484222325
+    for byte in name.encode("ascii"):
+        value = ((value ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    return value & ((1 << bits) - 1)
+
+
+def encode_hashes(domains, allowlist, bits):
+    if bits not in (40, 64):
+        raise ValueError("unsupported hash width")
+    width = bits // 8
+    groups = []
+    for names in (domains, allowlist):
+        values = sorted(fnv1a(name, bits) for name in names)
+        if len(values) > MAX_COUNT or len(set(values)) != len(values):
+            raise ValueError("FNV collision or domain count limit exceeded")
+        groups.append(values)
+    blob = HEADER.pack(b"DH40" if bits == 40 else b"DH64", len(groups[0]), len(groups[1]))
+    blob += b"".join(value.to_bytes(width, "little") for group in groups for value in group)
+    if len(blob) > MAX_BLOB_SIZE:
+        raise ValueError("list exceeds node slot capacity")
+    return blob
+
+
+def hash_sections(blob):
+    if len(blob) < 12 or len(blob) > MAX_BLOB_SIZE:
+        raise ValueError("invalid artifact size")
+    magic, blocked, allowed = HEADER.unpack_from(blob)
+    if magic not in (b"DH40", b"DH64") or max(blocked, allowed) > MAX_COUNT:
+        raise ValueError("invalid hash header")
+    width = 5 if magic == b"DH40" else 8
+    if len(blob) != 12 + width * (blocked + allowed):
+        raise ValueError("invalid hash size")
+    groups, pos = [], 12
+    for count in (blocked, allowed):
+        values = [int.from_bytes(blob[i:i + width], "little") for i in range(pos, pos + count * width, width)]
+        if any(a >= b for a, b in zip(values, values[1:])):
+            raise ValueError("invalid hash ordering")
+        groups.append(set(values))
+        pos += count * width
+    return width * 8, groups
+
+
+def artifact_count(blob, normalize):
+    if blob[:4] == b"DHP3":
+        return sum(1 for _ in decode(blob, normalize))
+    return len(hash_sections(blob)[1][0])
+
+
+def matching_domains(blob, suffixes, normalize):
+    if blob[:4] == b"DHP3":
+        blocked, allowed = sections(blob)
+        return (suffixes.intersection(_decode_section(blocked, normalize)),
+                suffixes.intersection(_decode_section(allowed, normalize)))
+    bits, groups = hash_sections(blob)
+    return tuple({name for name in suffixes if fnv1a(name, bits) in group} for group in groups)
