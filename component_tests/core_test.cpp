@@ -1,5 +1,6 @@
 #include "../components/dnshole/core.h"
 #include "../components/dnshole/flash_slots.h"
+#include "../components/dnshole/update_prerequisites.h"
 #include <cassert>
 #include <cstring>
 #include <fstream>
@@ -21,6 +22,12 @@ int main(int argc, char **argv) {
   static_assert(split_slot_capacity(8191, 4096) == 0, "two whole sectors required");
   static_assert(split_slot_capacity(8192, 1) == 0, "partition must be aligned");
   static_assert(split_slot_capacity(16 * 1024 * 1024, 0) == 8 * 1024 * 1024, "large partition");
+  assert(update_prerequisites(1, true, false, true, true) == 0);
+  assert(update_prerequisites(0, false, false, true, true) == UPDATE_PARTITION_MISSING);
+  assert(update_prerequisites(2, false, false, true, true) == UPDATE_PARTITION_AMBIGUOUS);
+  assert(update_prerequisites(1, false, true, true, true) == (UPDATE_SLOT_LAYOUT_INVALID | UPDATE_PARTITION_ENCRYPTED));
+  assert(update_prerequisites(1, true, false, false, false) == UPDATE_URL_MISSING);
+  assert(update_prerequisites(1, true, false, true, false) == UPDATE_TASK_UNAVAILABLE);
   assert(argc == 2);
   std::ifstream input(argv[1], std::ios::binary);
   Memory m; m.bytes.assign(std::istreambuf_iterator<char>(input), {});
@@ -77,6 +84,18 @@ int main(int argc, char **argv) {
   assert(parse_query(q, sizeof(q), name, sizeof(name), parsed));
   local.assign(q, q + sizeof(q)); assert(local_response(local.data(), parsed, 2) == sizeof(q));
   assert(local[3] == 2 && local[11] == 0);
+  // Known FNV-1a 64-bit vector for example.com, truncated to low 40 bits.
+  for (unsigned width : {5u, 8u}) {
+    Memory hashes; hashes.bytes = {'D','H', width == 5 ? uint8_t('4') : uint8_t('6'), width == 5 ? uint8_t('0') : uint8_t('4'), 1,0,0,0, 0,0,0,0};
+    const uint8_t vector[] = {0xc6, 0x14, 0x27, 0x4e, 0x63, 0x46, 0x68, 0x57};
+    hashes.bytes.insert(hashes.bytes.end(), vector, vector + width);
+    Store hs(hashes); assert(hs.validate()); assert(hs.format() == (width == 5 ? 4u : 5u));
+    assert(hs.match("EXAMPLE.COM") == Match::YES);
+    assert(hs.match("child.example.com") == Match::YES);
+    assert(hs.match("bad..example.com") == Match::NO);
+    assert(hs.match("other.com") == Match::NO);
+    hashes.bytes.pop_back(); assert(!hs.validate());
+  }
   Memory empty;
   empty.bytes = {'D', 'H', 'P', '3', 16, 0, 0, 0, 16, 0, 0, 0,
                  'D', 'H', 'P', '2', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

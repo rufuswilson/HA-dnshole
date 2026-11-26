@@ -34,4 +34,10 @@ The app creates a signing key and sequence for authenticated updates. Configure 
 
 Check the app logs and the dashboard's publication status if a refresh fails. Required sources must succeed; failed optional sources can be omitted. If devices cannot download updates, check their configured host and port, the app's advertised URL, network access, and available partition space. For additional details, see the [project documentation](https://github.com/rufuswilson/HA-DNShole).
 
-The dashboard remembers each reporting device by its ESPHome name and last reported IP across app restarts. Remembered reports are shown as stale until a new report arrives. **Refresh devices** sends a request to the last known address; if the address changed or the device restarted and changed its refresh token, the request may not reach it. The device will update its details when it next reports.
+The dashboard remembers each reporting device by its ESPHome name and last reported IP across app restarts. Remembered reports are shown as stale until a new report arrives. A device is shown as likely offline when its last report is more than two hours old; this does not verify network reachability. **Refresh devices** sends a request to the last known address; if the address changed or the device restarted and changed its refresh token, the request may not reach it. The device will update its details when it next reports.
+
+To remove a device from the dashboard, open its **Details** and select **Remove device**. A removed device appears again if it sends another report.
+
+The Lists & allowlist page offers compressed names, FNV-1a 40-bit, and FNV-1a 64-bit packages. Upgrade the component firmware before choosing a hash package. Hash collisions may cause false blocks or false allows; 40-bit hashes have a greater collision risk.
+
+Device details show unmet list-update prerequisites reported by compatible firmware. Slot capacity is reported separately from update availability. Install the updated dashboard before updating device firmware; older dashboards reject the new report field.

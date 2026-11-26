@@ -21,7 +21,7 @@ namespace esphome { namespace DNShole {
 static const char *const TAG = "DNShole";
 static constexpr uint32_t TASK_STACK_BYTES = 8192;
 static constexpr uint32_t TIMEOUT_MS = 2000;
-static constexpr uint32_t REPORT_STACK_BYTES = 8192;
+static constexpr uint32_t REPORT_STACK_BYTES = 12288;
 
 bool PartitionReader::cache(uint32_t size, SemaphoreHandle_t mutex) {
   if (!partition_ || !size || size > size_) return false;
@@ -239,11 +239,12 @@ void DNShole::report_loop() {
   }
 }
 bool DNShole::send_report() {
-  char body[4096];
+  char body[6144];
   char digest_json[67] = "null";
   uint32_t list_offset = 0, list_size = 0;
   uint64_t installed = 0;
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
+  if (list_initialized_ && active_ < 0) strcpy(digest_json, "\"absent\"");
   if (serving_ && active_ >= 0 && slots_[active_]) {
     list_offset = slots_[active_]->address;
     list_size = stores_[active_].size();
@@ -259,11 +260,12 @@ bool DNShole::send_report() {
     digest_json[65] = '"'; digest_json[66] = 0;
   }
   xSemaphoreGive(list_mutex_);
-  uint8_t update_state = update_state_.load();
+  uint16_t update_result = update_state_.load();
+  uint8_t update_state = update_result & 0xff;
   const char *update_status = update_state == 1 ? "updating" : update_state == 2 ? "error" : "idle";
   int used = report_listening_
-      ? snprintf(body, sizeof(body), "{\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"refresh_port\":%u,\"refresh_token\":\"%s\",\"can_update\":%s,\"can_test_detail\":true,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_), static_cast<unsigned>(report_listen_port_), report_token_, can_update_.load() ? "true" : "false")
-      : snprintf(body, sizeof(body), "{\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_));
+      ? snprintf(body, sizeof(body), "{\"report_version\":1,\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"refresh_port\":%u,\"refresh_token\":\"%s\",\"can_update\":%s,\"can_test_detail\":true,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_), static_cast<unsigned>(report_listen_port_), report_token_, can_update_.load() ? "true" : "false")
+      : snprintf(body, sizeof(body), "{\"report_version\":1,\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_));
   if (used < 0 || static_cast<size_t>(used) >= sizeof(body)) return false;
   unsigned count = 0;
   esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
@@ -276,16 +278,33 @@ bool DNShole::send_report() {
     }
     if (!valid || ++count > 32) { esp_partition_iterator_release(it); return false; }
     int n = snprintf(body + used, sizeof(body) - used,
-        "%s{\"name\":\"%s\",\"type\":%u,\"subtype\":%u,\"offset\":%lu,\"size\":%lu}",
+        "%s{\"name\":\"%s\",\"type\":%u,\"subtype\":%u,\"offset\":%lu,\"size\":%lu,\"encrypted\":%s}",
         count == 1 ? "" : ",", p->label, static_cast<unsigned>(p->type),
         static_cast<unsigned>(p->subtype), static_cast<unsigned long>(p->address),
-        static_cast<unsigned long>(p->size));
+        static_cast<unsigned long>(p->size), p->encrypted ? "true" : "false");
     if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) { esp_partition_iterator_release(it); return false; }
     used += n;
     it = esp_partition_next(it);
   }
   if (static_cast<size_t>(used) + 2 >= sizeof(body)) return false;
   body[used++] = ']'; body[used] = 0;
+  const char *update_error = update_state == 2 ? update_error_name(static_cast<UpdateError>(update_result >> 8)) : nullptr;
+  int error_len = snprintf(body + used, sizeof(body) - used, ",\"update_error\":%s%s%s",
+                           update_error ? "\"" : "", update_error ? update_error : "null", update_error ? "\"" : "");
+  if (error_len < 0 || static_cast<size_t>(error_len) >= sizeof(body) - used) return false;
+  used += error_len;
+  if (update_state == 1) {
+    const uint16_t progress = update_progress_.load();
+    const char *const phases[] = {"checking", "downloading", "copying", "verifying", "installing"};
+    const unsigned phase = progress >> 8, percent = progress & 0xff;
+    if (phase < sizeof(phases) / sizeof(phases[0])) {
+      int n = percent <= 100
+          ? snprintf(body + used, sizeof(body) - used, ",\"update_progress\":{\"stage\":\"%s\",\"percent\":%u}", phases[phase], percent)
+          : snprintf(body + used, sizeof(body) - used, ",\"update_progress\":{\"stage\":\"%s\"}", phases[phase]);
+      if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
+      used += n;
+    }
+  }
   const esp_partition_t *running = esp_ota_get_running_partition();
   bool firmware_reported = false;
   if (running) {
@@ -315,6 +334,24 @@ bool DNShole::send_report() {
   int n = snprintf(body + used, sizeof(body) - used,
                    ",\"component_version\":\"%s\",\"list_installed_at\":%llu",
                    COMPONENT_VERSION, static_cast<unsigned long long>(installed));
+  if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
+  used += n;
+  const struct { uint32_t bit; const char *name; } reasons[] = {
+    {UPDATE_INITIALIZING, "initializing"}, {UPDATE_URL_MISSING, "update_url_missing"},
+    {UPDATE_PARTITION_MISSING, "list_partition_missing"}, {UPDATE_PARTITION_AMBIGUOUS, "list_partition_ambiguous"},
+    {UPDATE_SLOT_LAYOUT_INVALID, "invalid_slot_layout"}, {UPDATE_PARTITION_ENCRYPTED, "list_partition_encrypted"},
+    {UPDATE_TASK_UNAVAILABLE, "update_task_unavailable"},
+  };
+  n = snprintf(body + used, sizeof(body) - used, ",\"update_prerequisites\":[");
+  if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
+  used += n; bool first_reason = true; uint32_t reason_bits = update_prerequisites_.load();
+  for (const auto &reason : reasons) {
+    if (!(reason_bits & reason.bit)) continue;
+    n = snprintf(body + used, sizeof(body) - used, "%s\"%s\"", first_reason ? "" : ",", reason.name);
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
+    used += n; first_reason = false;
+  }
+  n = snprintf(body + used, sizeof(body) - used, "]");
   if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
   used += n;
   n = snprintf(body + used, sizeof(body) - used, ",\"list_slot_capacity\":%lu",
@@ -486,9 +523,7 @@ void DNShole::run() {
                                                static_cast<unsigned>(slot_base_[i]), static_cast<unsigned>(slot_size_[i]));
   }
   load_active();
-  can_update_.store(update_url_ && slots_[0] && slots_[1] && slot_size_[0] && slot_size_[1] &&
-                    !slots_[0]->encrypted && !slots_[1]->encrypted);
-  reported_slot_capacity_.store(can_update_.load() ? (slot_size_[0] < slot_size_[1] ? slot_size_[0] : slot_size_[1]) : 0);
+  reported_slot_capacity_.store(slot_size_[0] && slot_size_[1] ? (slot_size_[0] < slot_size_[1] ? slot_size_[0] : slot_size_[1]) : 0);
   uint8_t digest[32];
   bool known = active_ >= 0 && hash_slot(active_, digest);
   const size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -510,13 +545,21 @@ void DNShole::run() {
   else ESP_LOGI(TAG, "DNS answer cache unavailable; forwarding normally");
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
   serving_ = active_ >= 0;
+  list_initialized_ = true;
   digest_known_ = known;
   installed_time_ = known ? installed_time_for(digest) : 0;
   if (known) memcpy(active_digest_, digest, sizeof(digest));
   xSemaphoreGive(list_mutex_);
+  bool task_started = false;
+  if (update_url_) {
+    task_started = xTaskCreate(update_task_entry, "dnshole_update", 12288, this, 1, nullptr) == pdPASS;
+    if (!task_started) ESP_LOGE(TAG, "Could not create update task");
+  }
+  uint32_t reasons = update_prerequisites(matching, slot_size_[0] && slot_size_[1],
+      matching == 1 && slots_[0] && slots_[0]->encrypted, update_url_ != nullptr, task_started);
+  update_prerequisites_.store(reasons);
+  can_update_.store(reasons == 0);
   report_requested_.store(true);
-  if (update_url_ && xTaskCreate(update_task_entry, "dnshole_update", 12288, this, 1, nullptr) != pdPASS)
-    ESP_LOGE(TAG, "Could not create update task");
   if (active_ >= 0) ESP_LOGI(TAG, "Validated %u domains (%u bytes)", (unsigned) stores_[active_].count(), (unsigned) stores_[active_].size());
   else ESP_LOGW(TAG, "No valid list; queries will be forwarded without filtering");
   tcp_heartbeat_.store(xTaskGetTickCount());

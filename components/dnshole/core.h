@@ -56,10 +56,13 @@ class Store {
   bool validate();
   Match match(const char *name);
   uint32_t size() const { return size_; }
-  uint32_t count() const { return blocks_.count(); }
+  uint32_t count() const { return format_ == 3 ? blocks_.count() : hash_block_count_; }
   uint32_t format() const { return format_; }
  private:
+  Match hash_match(const char *name, bool allowed);
+  bool hash_value(uint32_t index, uint64_t &value);
   Reader &reader_;
+  uint32_t hash_block_count_{0}, hash_allow_count_{0}, hash_width_{0};
   SliceReader blocks_reader_, allows_reader_;
   NameStore blocks_, allows_;
   uint32_t size_{0}, format_{0};

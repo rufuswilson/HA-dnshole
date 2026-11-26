@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.2
+
+- Add optional FNV-1a 40-bit and 64-bit blocklist packages alongside compressed names. Hash collisions can cause false blocks or false allows, especially with 40-bit hashes; upgrade device firmware before selecting either hash format.
+- Show update progress, failure stages, unmet prerequisites, partition encryption, and absent lists in device details. Improve dashboard status and allow remembered devices to be removed.
+- Mark devices as likely offline after two hours without a report and improve list creation and refresh feedback.
+- Update the device report protocol. Install dashboard 0.7.2 and component 0.2.1 together: older reports and saved device snapshots are rejected, and devices reappear after sending a current report. Install the dashboard before the firmware.
+
 ## 0.7.1
 
 - Add optional EasyList and EasyPrivacy DNS presets from Firebog.

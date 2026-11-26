@@ -1,4 +1,6 @@
 #pragma once
+#include "update_prerequisites.h"
+#include "update_error.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/component.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
@@ -19,7 +21,7 @@
 #include <cstring>
 
 namespace esphome { namespace DNShole {
-static constexpr char COMPONENT_VERSION[] = "0.2.0";
+static constexpr char COMPONENT_VERSION[] = "0.2.1";
 class DNShole;
 class FilteringSwitch : public switch_::Switch {
  public:
@@ -86,7 +88,7 @@ class DNShole : public Component {
   static void watchdog_task_entry(void *arg);
   void watchdog_loop();
   void update_loop();
-  bool update_once();
+  UpdateError update_once();
   bool load_active();
   bool hash_slot(int slot, uint8_t *digest);
   uint64_t installed_time_for(const uint8_t *digest);
@@ -119,6 +121,7 @@ class DNShole : public Component {
   uint32_t last_publish_{0};
   bool published_{false};
   bool digest_known_{false};
+  bool list_initialized_{false};  // Protected by list_mutex_.
   uint8_t active_digest_[32]{};
   const char *update_url_{nullptr};
   uint32_t upstream_[4]{};
@@ -134,8 +137,12 @@ class DNShole : public Component {
   std::atomic<bool> update_requested_{false};
   std::atomic<bool> can_update_{false};
   std::atomic<uint32_t> reported_slot_capacity_{0};
-  // 0 = idle, 1 = updating, 2 = last update failed.
-  std::atomic<uint8_t> update_state_{0};
+  std::atomic<uint32_t> update_prerequisites_{UPDATE_INITIALIZING};
+  // Low byte: 0 = idle, 1 = updating, 2 = failed; high byte: UpdateError.
+  std::atomic<uint16_t> update_state_{0};
+  // High byte: phase (0 checking, 1 downloading, 2 copying, 3 verifying,
+  // 4 installing); low byte: percentage, or 255 when not measurable.
+  std::atomic<uint16_t> update_progress_{255};
   std::atomic<bool> report_requested_{false};
   char report_token_[33]{};
   char report_name_[33]{};

@@ -41,7 +41,14 @@
     .device-state { font-size:13px; font-weight:650; color:var(--unknown); margin:8px 0 0; }
     .device-state[data-state="fit"] { color:var(--good); }
     .device-state[data-state="too-large"] { color:var(--bad); }
+    .device-state[data-state="warning"] { color:var(--warn); }
     .device-state[data-state="updating"] { color:var(--accent); }
+    .device-state > span { display:block; }
+    .device-state [data-state="fit"] { color:var(--good); }
+    .device-state [data-state="too-large"] { color:var(--bad); }
+    .device-state [data-state="unknown"] { color:var(--unknown); }
+    .device-state [data-state="offline"] { color:var(--muted); }
+    .device-state [data-state="updating"] { color:var(--warn); }
     .status { display:flex; gap:12px; padding:14px 20px; align-items:center; }
     .status-icon { flex:none; display:grid; place-items:center; width:38px; height:38px; border-radius:12px; background:var(--accent-soft); color:var(--good); font-size:21px; font-weight:700; }
     .status[data-state="error"] .status-icon { background:color-mix(in srgb,var(--bad) 12%,transparent); color:var(--bad); }
@@ -58,46 +65,85 @@
     .device-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px 12px; }
     .device-refresh:disabled { opacity:.65; cursor:wait; }
     .device-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%, 320px),1fr)); gap:12px; list-style:none; padding:0; margin:0; }
-    .device-card { padding:18px 20px; min-width:0; }
-    .device-header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+    .device-card { padding:18px 20px; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:12px; }
+    .device-card > .device-state { grid-column:1; grid-row:2; min-width:0; overflow-wrap:anywhere; }
+    .device-card > details, .device-card > .device-last-seen, .device-card > .component-help { grid-column:1 / -1; }
+    .component-help { margin:10px 0 0; padding:9px 11px; border-radius:9px; background:var(--accent-soft); color:var(--text); font-size:13px; }
+    .device-header { grid-column:1; grid-row:1; min-width:0; }
     .device-name { font-weight:750; overflow-wrap:anywhere; min-width:0; padding-top:7px; }
-    .device-indicators { display:flex; gap:6px; flex:none; align-items:center; }
+    .device-indicators { grid-column:2; grid-row:1 / span 2; display:flex; flex-direction:column; gap:6px; padding:0 4px 4px 0; align-items:center; align-self:start; }
     .indicator { display:grid; place-items:center; width:36px; height:36px; padding:0; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--unknown); }
     .indicator[data-state="fit"] { color:var(--good); }
     .indicator[data-state="warning"] { color:var(--warn); }
     .indicator[data-state="too-large"] { color:var(--bad); }
-    .indicator[data-state="updating"] { color:var(--accent); }
+    .indicator[data-state="updating"] { color:var(--warn); }
+    .indicator[data-state="offline"] { color:var(--muted); }
     .indicator svg { width:19px; height:19px; }
-    .indicator-symbol { display:grid; place-items:center; width:20px; height:20px; font-size:20px; font-weight:700; line-height:1; }
-    .indicator-symbol svg { width:20px; height:20px; display:block; }
+    .list-indicator { position:relative; }
+    .indicator-symbol { position:absolute; right:-3px; bottom:-3px; display:grid; place-items:center; width:16px; height:16px; border-radius:8px; background:var(--surface); font-size:13px; font-weight:800; line-height:1; }
+    .indicator-symbol svg { width:15px; height:15px; display:block; }
     .storage-icon { position:relative; }
     .storage-badge { position:absolute; right:-3px; bottom:-3px; display:grid; place-items:center; min-width:15px; height:15px; padding:0 2px; border-radius:8px; background:var(--surface); font-size:11px; font-weight:800; line-height:1; }
     button.indicator:disabled { cursor:default; opacity:.65; }
+    button.indicator[data-state="updating"]:disabled { opacity:1; }
+    button.indicator[data-encrypted="true"]:disabled { opacity:1; }
+    .component-indicator { position:relative; }
+    .component-indicator .component-badge svg { width:15px; height:15px; display:block; }
+    .component-indicator .component-badge { position:absolute; right:-3px; bottom:-3px; display:grid; place-items:center; min-width:15px; height:15px; border-radius:8px; background:var(--surface); font-size:12px; line-height:1; font-weight:800; }
     .indicator:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
     @media (prefers-reduced-motion: no-preference) { .indicator[data-state="updating"] .indicator-symbol { animation:spin 1.2s linear infinite; } }
     .device-card details { margin:10px 0 0; padding:0; color:var(--muted); font-size:13px; }
     .device-card summary { padding:0; font-weight:500; }
-    .device-card details ul { margin:8px 0 0; padding-left:20px; overflow-wrap:anywhere; }
+    .device-card .list-version { margin-bottom:0; }
+    .device-card .new-list-size + .list-version { margin-top:0; }
+    .list-version [data-state="current"] { color:var(--good); font-weight:650; }
+    .list-version [data-state="obsolete"] { color:var(--bad); font-weight:650; }
+    .list-version [data-state="unavailable"] { color:var(--unknown); font-weight:650; }
+    .new-list-size [data-state="fit"] { color:var(--good); font-weight:650; }
+    .new-list-size [data-state="warning"] { color:var(--warn); font-weight:650; }
+    .new-list-size [data-state="error"] { color:var(--bad); font-weight:650; }
+    .device-card .partition-label { margin:12px 0 0; font-weight:650; }
+    .device-card details ul { width:205px; max-width:100%; margin:0; padding:0; list-style:none; overflow-wrap:anywhere; }
+    .device-card details li.partition { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; }
+    .device-card details li.partition span:last-child { text-align:right; }
+    .partition-encrypted { display:inline-flex; vertical-align:middle; margin-left:4px; color:var(--bad); }
+    .partition-encrypted svg { width:14px; height:14px; }
+    .device-card .remove-device { margin-top:14px; }
     .device-last-seen { color:var(--muted); font-size:12px; margin:10px 0 0; }
-    .device-component { color:var(--muted); font-size:12px; margin:2px 0 0; }
-    .device-component .upgrade { color:var(--warn); font-weight:650; }
+    .device-last-seen [data-stale="true"] { color:var(--unknown); font-weight:650; }
+    .device-component { color:var(--muted); font-size:13px; margin:12px 0 0; }
+    .device-component [data-state="current"] { color:var(--good); font-weight:650; }
+    .device-component [data-state="obsolete"] { color:var(--bad); font-weight:650; }
+    .device-component [data-state="unavailable"] { color:var(--unknown); font-weight:650; }
     .test-form { padding:20px; display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
     .test-form label { display:grid; gap:5px; flex:1 1 200px; font-weight:650; font-size:13px; }
     .test-form input, .test-form select { width:100%; height:44px; border:1px solid var(--line); border-radius:10px; padding:8px 12px; background:var(--surface); color:var(--text); font:inherit; }
-    .test-form label.test-detail { display:flex; align-items:center; flex:0 0 auto; }
-    .test-form input[type=checkbox] { width:auto; height:auto; }
+    .test-form label.test-detail { display:flex; align-items:center; align-self:end; min-height:44px; flex:0 0 auto; }
+    .test-form input[type=checkbox] { width:18px; height:18px; margin:0; accent-color:var(--accent); }
     .test-result { flex-basis:100%; margin:0; overflow-wrap:anywhere; }
     .settings-form { display:grid; gap:16px; padding:20px; }
     .settings-form details { margin:0; padding:0; border:0; border-top:1px solid var(--line); border-radius:0; box-shadow:none; }
     .settings-form details[open] { padding-bottom:16px; }
     .settings-form details summary { padding:12px 0; }
+    .settings-form details summary + .license-note { margin-top:0; }
     .settings-section { margin-top:28px; }
     .settings-form h3 { margin:10px 0 0; font-size:15px; }
     .settings-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; }
     .settings-grid label, .settings-form > label { display:grid; gap:6px; font-size:13px; font-weight:650; }
     .settings-form select, .settings-form input[type=url], .settings-form textarea { width:100%; border:1px solid var(--line); border-radius:10px; padding:10px; background:var(--surface); color:var(--text); font:inherit; }
     .checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
-    .settings-grid + .checks { margin-top:16px; }
+    .settings-grid + .checks, .license-note + .settings-grid, .license-note + .checks { margin-top:16px; }
+    .custom-sources-section { position:relative; }
+    .custom-sources-section summary { padding-right:120px !important; }
+    .custom-sources-section > #add-source { position:absolute; top:5px; right:0; }
+    .custom-sources-section:not([open]) > #add-source { display:none; }
+    #custom-sources:not(:empty) { display:grid; gap:10px; margin-top:16px; }
+    .settings-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+    .settings-feedback { display:flex; align-items:center; gap:8px; margin:0; font-size:13px; color:var(--muted); }
+    .settings-feedback[data-state="success"] { color:var(--good); }
+    .settings-feedback[data-state="error"] { color:var(--bad); }
+    .settings-feedback[data-state="loading"] { color:var(--accent); }
+    .settings-feedback:not(:empty)::before { content:""; width:8px; height:8px; flex:none; border-radius:50%; background:currentColor; }
     .checks label { display:flex; gap:8px; align-items:baseline; font-size:13px; }
     .custom-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
     .custom-row input[type=url] { flex:1 1 240px; }
@@ -176,16 +222,16 @@
   <section class="settings-section" id="view-lists" aria-labelledby="settings-title" hidden>
     <div class="view-title"><h1 id="settings-title">Lists &amp; allowlist</h1><p class="subtitle">Choose sources and manage exceptions.</p></div>
     <form class="card settings-form" id="settings-form">
+      <label>Package type<select id="package-type"><option value="names">Compressed names</option><option value="fnv40">FNV-1a 40-bit</option><option value="fnv64">FNV-1a 64-bit</option></select><span class="caption" id="hash-warning" hidden>Hash packages can produce false matches due to collisions.</span></label>
       <p class="caption">Select sources for the next build. Clear all sources and custom domains to publish an empty list. Required sources must succeed; optional sources may be omitted.</p>
-      <details class="card"><summary>HaGeZi presets</summary><div class="settings-grid" id="settings-groups"></div><div class="checks" id="settings-checks"></div>
-      <p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> &#183; <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p></details>
+      <details class="card"><summary>HaGeZi presets</summary><p class="license-note">HaGeZi lists are published under GPL-3.0. Review the license and redistribution terms before sharing generated lists. <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi repository</a> &#183; <a href="https://github.com/hagezi/dns-blocklists/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read GPL-3.0</a></p><div class="settings-grid" id="settings-groups"></div><div class="checks" id="settings-checks"></div></details>
       <details class="card"><summary>EasyList presets</summary><p class="license-note">These domain-only lists are derived from EasyList and EasyPrivacy by Firebog. Conversion can cause incorrect blocks, and browser rules cannot all be represented in DNS. Review the <a href="https://easylist.to/pages/licence.html" target="_blank" rel="noopener noreferrer">list licenses</a> before sharing generated lists. <a href="https://firebog.net/" target="_blank" rel="noopener noreferrer">Firebog</a></p><div class="checks" id="easylist-checks"></div></details>
-      <details class="card"><summary>Custom sources</summary><p class="license-note">Use <a href="https://filterlists.com/" target="_blank" rel="noopener noreferrer">FilterLists</a> to find lists to add as custom sources.</p><div id="custom-sources"></div><button class="theme" type="button" id="add-source">Add source</button></details>
+      <details class="card custom-sources-section"><summary>Custom sources</summary><p class="license-note">Use <a href="https://filterlists.com/" target="_blank" rel="noopener noreferrer">FilterLists</a> to find lists to add as custom sources.</p><div id="custom-sources"></div><button class="theme" type="button" id="add-source">Add source</button></details>
       <label>Custom domains to block, one per line<textarea id="blocklist" placeholder="ads.example.com"></textarea></label>
       <p class="caption">These domains and their subdomains are blocked. Allowlist entries take precedence.</p>
       <label>Allowlist, one domain per line<textarea id="allowlist" placeholder="example.com"></textarea></label>
       <p class="caption">Allowed domains and their subdomains override block rules on devices. Saving rebuilds the list and requests updates from compatible devices.</p>
-      <button class="refresh" type="submit" id="save-settings">Save and refresh</button><p class="caption" id="settings-message" role="status" aria-live="polite"></p>
+      <div class="settings-actions"><button class="refresh" type="submit" id="save-settings">Save and refresh</button><p class="settings-feedback" id="settings-message" role="status" aria-live="polite"></p></div>
     </form>
     <section class="card" style="margin-top:16px;padding:20px" aria-labelledby="source-results-title">
       <div class="section-heading"><h2 id="source-results-title">Source results</h2></div>
@@ -210,7 +256,11 @@
   }
   for (const view of views) $('nav-' + view).addEventListener('click', () => showView(view));
   let running = false;
+  let deviceUpdating = false;
+  let hasPublication = null;
   let sending = false;
+  let savingSettings = false;
+  let awaitingSettingsRefresh = false;
   let timer;
   let pollInFlight = null;
   const theme = $('theme');
@@ -219,10 +269,11 @@
   function applyTheme() { if (choice === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = choice; theme.textContent = 'Theme: ' + choice[0].toUpperCase() + choice.slice(1); try { localStorage.setItem('DNShole-theme', choice); } catch (_) {} }
   theme.addEventListener('click', () => { choice = {auto:'light',light:'dark',dark:'auto'}[choice]; applyTheme(); });
   applyTheme();
-  function updateButton() { $('refresh').disabled = running || sending; $('refresh-label').textContent = running || sending ? 'Refreshing\u2026' : 'Refresh blocklist'; }
+  function updateButton() { $('refresh').disabled = running || sending || savingSettings || awaitingSettingsRefresh; $('refresh-label').textContent = running || sending ? (hasPublication === false ? 'Creating list\u2026' : 'Refreshing\u2026') : hasPublication === false ? 'Create list' : 'Refresh blocklist'; $('save-settings').disabled = running || savingSettings || awaitingSettingsRefresh; $('save-settings').textContent = savingSettings ? 'Saving\u2026' : running || awaitingSettingsRefresh ? 'Refreshing\u2026' : 'Save and refresh'; }
   function setUpdateSymbol(element, state) {
     const paths = {
       updating: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 12-2L20 12M4 12l2.5 5a7 7 0 0 0 12-2"/>',
+      obsolete: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 12-2L20 12M4 12l2.5 5a7 7 0 0 0 12-2"/>',
       error: '<path d="M6 6l12 12M18 6 6 18"/>',
       current: '<path d="m5 12 5 5 9-10"/>'
     };
@@ -230,6 +281,20 @@
   }
   const pendingNodes = new Set();
   const requestedNodes = new Map();
+  async function removeDevice(nodeName, button) {
+    if (!window.confirm('Remove ' + nodeName + ' from the dashboard? It will reappear if it reports again.')) return;
+    const status = $('device-refresh-status');
+    button.disabled = true;
+    try {
+      const response = await fetch(endpoint('remove-device'), {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({node:nodeName})
+      });
+      if (!response.ok) throw new Error();
+      requestedNodes.delete(nodeName);
+      status.textContent = nodeName + ' removed. It will reappear if it reports again.';
+      await poll();
+    } catch (_) { status.textContent = 'Could not remove ' + nodeName + '.'; button.disabled = false; }
+  }
   async function updateDevice(nodeName, lastSeen) {
     const status = $('device-refresh-status');
     pendingNodes.add(nodeName);
@@ -247,12 +312,22 @@
   }
   function render(data) {
     const m = data.manifest;
+    deviceUpdating = Array.isArray(data.nodes) && data.nodes.some(node => !node.stale && node.update_state === 'updating');
+    hasPublication = !!m;
     const address = data.advertised_address;
     running = !!data.refreshing;
+    if (awaitingSettingsRefresh) {
+      if (running) setSettingsMessage('Refreshing the list\u2026', 'loading');
+      else {
+        awaitingSettingsRefresh = false;
+        if (data.last_refresh_succeeded === true && data.settings_published === true) setSettingsMessage('List updated.', 'success');
+        else setSettingsMessage(data.error ? 'Refresh failed: ' + data.error : 'Could not confirm the list was updated. Check the publication status.', 'error');
+      }
+    }
     let state = 'ready', title = 'List ready', description = 'A validated blocklist is available to your nodes.', icon = '\u2713';
-    if (running) { state = 'loading'; title = 'Refreshing blocklist'; description = m ? 'The current list remains available while the new one is built.' : 'Fetching sources and building your first list.'; icon = '\u21bb'; }
-    else if (data.error) { state = m ? 'warning' : 'error'; title = m ? 'Attention needed' : 'No list available'; description = data.error + (m ? ' The last published list remains available.' : ''); icon = '!'; }
-    else if (!m) { state = 'warning'; title = 'No list published'; description = 'Select a source in Lists & allowlist and refresh to get started.'; icon = 'i'; }
+    if (running) { state = 'loading'; title = m ? 'Refreshing blocklist' : 'Creating list'; description = m ? 'The current list remains available while the new one is built.' : 'Building a list from your saved settings.'; icon = '\u21bb'; }
+    else if (data.error) { state = m ? 'warning' : 'error'; title = m ? 'Attention needed' : 'No list available'; description = data.error + (m ? ' The last published list remains available.' : ' Check your list settings, then select Create list to retry.'); icon = '!'; }
+    else if (!m) { state = 'warning'; title = 'No list published'; description = ''; icon = 'i'; }
     else if (m.count === 0) { title = 'List is empty'; description = 'No domains are blocked by the published list.'; icon = 'i'; }
     if (m && data.settings_published === false) description += ' Saved list settings have not yet been published.';
     if (address && address.error && (!data.error || !data.error.includes(address.error))) {
@@ -291,6 +366,7 @@
     select.value = nodes.some(node => node.can_test && node.node === selected) ? selected : '';
     const nodeList = $('nodes');
     const expanded = new Set(Array.from(nodeList.querySelectorAll('details[open]'), item => item.dataset.node));
+    const helpOpen = new Set(Array.from(nodeList.querySelectorAll('.component-help:not([hidden])'), item => item.dataset.node));
     nodeList.replaceChildren();
     $('nodes-empty').hidden = nodes.length > 0;
     for (const node of nodes) {
@@ -313,77 +389,171 @@
       const header = document.createElement('div'); header.className = 'device-header';
       const name = document.createElement('div'); name.className = 'device-name'; name.textContent = node.node;
       const indicators = document.createElement('div'); indicators.className = 'device-indicators';
-      const usableCapacity = node.capacity == null ? 0 : Math.min(Number(node.capacity), 14 * 1048576);
-      const nearlyFull = node.fits === true && usableCapacity > 0 && (usableCapacity - Number(m && m.size)) / usableCapacity < 0.1;
-      const fit = node.stale ? 'stale report' : !m ? 'no published artifact' : node.fits === true ? (nearlyFull ? 'artifact fits, less than 10% free' : 'current artifact fits') : node.fits === false ? 'current artifact too large' : 'artifact fit unknown';
-      const fitState = node.stale || !m || node.fits == null ? 'unknown' : nearlyFull ? 'warning' : node.fits === true ? 'fit' : 'too-large';
-      const fitIcon = document.createElement('span'); fitIcon.className = 'indicator storage-icon'; fitIcon.dataset.state = fitState;
-      fitIcon.title = 'Storage: ' + fit;
-      fitIcon.setAttribute('role', 'img'); fitIcon.setAttribute('aria-label', fitIcon.title); fitIcon.tabIndex = 0;
-      fitIcon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18M7 17h2m3 0h2"/></svg>';
-      const fitBadge = document.createElement('span'); fitBadge.className = 'storage-badge'; fitBadge.setAttribute('aria-hidden', 'true');
-      fitBadge.textContent = node.stale || !m ? '?' : node.fits === true ? '\u2713' : node.fits === false ? '\u00d7' : '?';
-      fitIcon.append(fitBadge);
-      const versionText = node.list_version ? 'Version ' + node.list_version : 'Version unavailable';
+      const capacity = Number(node.capacity), size = Number(m && m.size);
+      const newListPercent = !node.stale && node.list_status === 'obsolete' && m && node.fits != null &&
+        Number.isFinite(capacity) && capacity > 0 && Number.isFinite(size) && size >= 0 ? 100 * size / capacity : null;
+      const reasons = Array.isArray(node.update_prerequisites) ? node.update_prerequisites : [];
+      const encryptedListPartition = !node.stale && (reasons.includes('list_partition_encrypted') ||
+        (Array.isArray(node.partitions) && node.partitions.some(p => p.type === 1 && typeof p.name === 'string' && p.name.startsWith('dnshole') && p.encrypted === true)));
+      const reasonLabels = {initializing:'Device is starting', update_url_missing:'Update URL is not configured', list_partition_missing:'DNShole data partition is missing', list_partition_ambiguous:'Multiple DNShole data partitions were found', invalid_slot_layout:'Partition cannot be divided into two valid update slots', list_partition_encrypted:'DNShole data partition is encrypted', update_task_unavailable:'List update task could not start'};
+      const reasonText = reasons.map(reason => reasonLabels[reason] || ('Unrecognized prerequisite: ' + reason)).join('; ');
+      const versionText = node.list_version ? 'List version: ' + node.list_version : node.list_status === 'absent' ? 'List version: absent' : 'List version: unavailable';
       const updating = !node.stale && node.update_state === 'updating';
+      const progress = updating && node.update_progress && typeof node.update_progress === 'object' ? node.update_progress : null;
+      const stageLabels = {checking:'checking', downloading:'downloading', copying:'copying', verifying:'verifying', installing:'installing'};
+      const progressText = progress && stageLabels[progress.stage] ? stageLabels[progress.stage] + (Number.isInteger(progress.percent) && progress.percent >= 0 && progress.percent <= 100 ? ' ' + progress.percent + '%' : '') : '';
       const failed = !node.stale && node.update_state === 'error';
+      const errorLabels = {prerequisites:'Update prerequisites are not met', manifest_fetch:'Could not fetch the manifest', manifest_read:'Could not read the manifest', manifest_invalid:'The manifest is invalid', manifest_authentication:'Manifest authentication or replay protection failed', list_too_large:'The list does not fit in the update slot', metadata:'Could not read or save list metadata', active_list_read:'Could not read the active list', slot_copy:'Could not copy or validate the backup list', list_fetch:'Could not fetch the list', list_transfer:'List transfer or flash write failed', list_hash:'Could not read the downloaded list', list_digest:'Downloaded list checksum does not match', list_format:'Downloaded list format is invalid'};
+      const errorText = failed && node.update_error ? (errorLabels[node.update_error] || ('Unrecognized failure: ' + node.update_error)) : null;
       const pending = pendingNodes.has(node.node);
-      const versionState = updating || pending ? 'updating' : node.stale ? 'unknown' : failed || node.list_status === 'obsolete' ? 'too-large' : node.list_status === 'current' ? 'fit' : 'unknown';
-      const versionStatus = node.stale ? 'status unknown (stale report)' : updating ? 'updating' : failed ? 'last update failed' : node.list_status === 'current' ? 'up to date' : node.list_status === 'obsolete' ? 'obsolete' : 'status unknown';
-      const updateIcon = document.createElement('button'); updateIcon.type = 'button'; updateIcon.className = 'indicator'; updateIcon.dataset.state = versionState;
-      updateIcon.disabled = !node.can_update || node.stale || updating || pending;
-      const action = !node.can_update ? 'Updates unavailable for this device' : node.stale ? 'Device report is stale' : updating ? 'Update in progress' : 'Click to check for the published list and download it if different';
-      updateIcon.title = versionText + ' - ' + versionStatus + '. ' + action;
+      const versionState = updating || pending ? 'updating' : node.stale ? 'unknown' : failed || ['obsolete', 'absent'].includes(node.list_status) ? 'too-large' : node.list_status === 'current' ? 'fit' : 'unknown';
+      const versionStatus = node.stale ? 'stale report' : updating ? 'updating' + (progressText ? ' · ' + progressText : '') : failed ? 'last update failed' : node.list_status === 'current' ? 'up to date' : node.list_status === 'obsolete' ? 'obsolete' : node.list_status === 'absent' ? 'absent' : 'status unknown';
+      const updateIcon = document.createElement('button'); updateIcon.type = 'button'; updateIcon.className = 'indicator list-indicator'; updateIcon.dataset.state = versionState;
+      if (encryptedListPartition) { updateIcon.dataset.state = 'too-large'; updateIcon.dataset.encrypted = 'true'; }
+      updateIcon.disabled = encryptedListPartition || !node.can_update || node.stale || updating || pending;
+      const action = node.stale ? 'Device report is stale' : reasons.length ? 'List updates unavailable: ' + reasonText : encryptedListPartition ? 'List updates unavailable: DNShole data partition is encrypted' : !node.can_update ? 'On-demand list requests unavailable' : updating ? 'Update in progress' : 'Click to check for the published list and download it if different';
+      updateIcon.title = versionText + ' - ' + versionStatus + (errorText ? '\n' + errorText : '') + '\n' + action;
       updateIcon.setAttribute('aria-label', node.node + ': ' + updateIcon.title);
+      updateIcon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h1M4 12h1M4 18h1"/></svg>';
       const symbol = document.createElement('span'); symbol.className = 'indicator-symbol'; symbol.setAttribute('aria-hidden', 'true');
-      setUpdateSymbol(symbol, updating || pending ? 'updating' : node.stale ? 'unknown' : failed || node.list_status === 'obsolete' ? 'error' : node.list_status === 'current' ? 'current' : 'unknown');
-      updateIcon.append(symbol);
+      setUpdateSymbol(symbol, encryptedListPartition ? 'error' : updating || pending ? 'updating' : node.stale ? 'unknown' : failed || (newListPercent !== null && newListPercent > 100) ? 'error' : ['obsolete', 'absent'].includes(node.list_status) ? 'obsolete' : node.list_status === 'current' ? 'current' : 'unknown');
+      if (!node.likely_offline) updateIcon.append(symbol);
       updateIcon.addEventListener('click', () => { updateIcon.disabled = true; updateIcon.dataset.state = 'updating'; setUpdateSymbol(symbol, 'updating'); return updateDevice(node.node, node.last_seen); });
-      indicators.append(updateIcon); header.append(name, indicators); row.append(header);
-      const stateLabel = document.createElement('p'); stateLabel.className = 'device-state'; stateLabel.dataset.state = versionState;
-      stateLabel.textContent = node.stale ? 'Status unknown · stale report' : updating || pending ? 'Updating' : failed ? 'Last update failed' : node.list_status === 'current' ? 'List current' : node.list_status === 'obsolete' ? 'List out of date' : 'List status unknown';
-      row.append(stateLabel);
+      const componentIcon = document.createElement('button'); componentIcon.type = 'button'; componentIcon.className = 'indicator component-indicator';
+      const componentState = node.stale || typeof node.component_upgrade_available !== 'boolean' ? 'unknown' : node.component_upgrade_available ? 'too-large' : 'fit';
+      componentIcon.dataset.state = componentState;
+      const componentStatus = node.stale ? 'stale report' : componentState === 'unknown' ? 'status unknown' : componentState === 'too-large' ? 'obsolete' : 'up to date';
+      componentIcon.title = 'DNShole version: ' + (node.component_version || 'unavailable') + '\n' + componentStatus + '\nClick for ESPHome installation guidance';
+      componentIcon.setAttribute('aria-label', node.node + ': ' + componentIcon.title);
+      componentIcon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3m14-8h3m-3 4h3m-3 4h3"/></svg>';
+      const componentBadge = document.createElement('span'); componentBadge.className = 'component-badge'; componentBadge.setAttribute('aria-hidden', 'true');
+      setUpdateSymbol(componentBadge, componentState === 'fit' ? 'current' : componentState === 'too-large' ? 'obsolete' : 'unknown');
+      if (!node.likely_offline) componentIcon.append(componentBadge);
+      if (node.likely_offline) { updateIcon.dataset.state = 'offline'; componentIcon.dataset.state = 'offline'; }
+      const componentHelp = document.createElement('p'); componentHelp.className = 'component-help'; componentHelp.dataset.node = node.node; componentHelp.hidden = !helpOpen.has(node.node); componentHelp.textContent = 'Please reinstall the device from ESPHome to update DNShole.';
+      componentIcon.setAttribute('aria-expanded', String(!componentHelp.hidden));
+      componentIcon.addEventListener('click', () => { componentHelp.hidden = !componentHelp.hidden; componentIcon.setAttribute('aria-expanded', String(!componentHelp.hidden)); });
+      indicators.append(updateIcon, componentIcon); header.append(name); row.append(header, indicators);
+      const stateLabel = document.createElement('p'); stateLabel.className = 'device-state';
+      const listState = node.stale ? 'unknown (stale report)' : updating || pending ? 'updating' + (progressText ? ' · ' + progressText : '') : failed ? 'last update failed' : newListPercent !== null && newListPercent > 100 ? 'new list too large' : node.list_status === 'current' ? 'up-to-date' : node.list_status === 'obsolete' ? 'out of date' : node.list_status === 'absent' ? 'absent' : 'unknown';
+      const listLine = document.createElement('span');
+      listLine.textContent = 'List: ' + listState + (!node.stale && reasons.length ? ' · updates unavailable' : '');
+      listLine.dataset.state = !node.stale && reasons.length ? 'too-large' : versionState;
+      const firmwareLine = document.createElement('span');
+      const firmwareState = node.stale ? 'unknown (stale report)' : typeof node.component_upgrade_available !== 'boolean' ? 'unknown' : node.component_upgrade_available ? 'obsolete' : 'up-to-date';
+      firmwareLine.textContent = 'Firmware: ' + firmwareState;
+      firmwareLine.dataset.state = componentState;
+      firmwareLine.title = 'DNShole component version status';
+      if (node.likely_offline) {
+        const deviceLine = document.createElement('span');
+        deviceLine.textContent = 'Offline';
+        deviceLine.dataset.state = 'offline';
+        deviceLine.title = 'No report for more than two hours; network reachability is not checked.';
+        stateLabel.append(deviceLine);
+      } else if (node.stale) {
+        const staleLine = document.createElement('span');
+        staleLine.textContent = 'Stale report'; staleLine.dataset.state = 'unknown';
+        stateLabel.append(staleLine);
+      } else if (encryptedListPartition) {
+        const warning = document.createElement('span');
+        warning.textContent = 'Encrypted partition detected'; warning.dataset.state = 'too-large';
+        stateLabel.append(warning);
+      } else stateLabel.append(listLine, firmwareLine);
+      row.append(stateLabel, componentHelp);
       const details = document.createElement('details');
       { details.dataset.node = node.node; details.open = expanded.has(node.node);
         const summary = document.createElement('summary'); summary.textContent = 'Details';
         const entries = document.createElement('ul');
         for (const p of (Array.isArray(node.partitions) ? node.partitions : [])) {
           const entry = document.createElement('li');
-          entry.textContent = p.name + ': ' + Number(p.size).toLocaleString() + ' bytes at 0x' + Number(p.offset).toString(16);
-          if (node.list_storage && p.type === 1 && p.offset === node.list_storage.offset) {
-            const percent = (100 * node.list_storage.size / p.size).toLocaleString(undefined, {maximumFractionDigits: 1});
-            entry.textContent += ' (' + percent + '% used' + (node.stale ? ', last reported' : '') + ')';
-            entry.title = 'Active validated list: ' + Number(node.list_storage.size).toLocaleString() + ' bytes';
+          entry.className = 'partition';
+          const label = document.createElement('span'); label.textContent = p.name;
+          if (p.encrypted === true) {
+            const key = document.createElement('span'); key.className = 'partition-encrypted';
+            key.setAttribute('role', 'img'); key.setAttribute('aria-label', 'Encrypted'); key.title = 'Encrypted partition';
+            key.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M11 12l9-9 2 2-2 2 1 1-2 2-1-1-2 2"/></svg>';
+            label.append(key);
           }
-          if (node.firmware && p.type === 0 && p.offset === node.firmware.offset) {
-            const percent = (100 * node.firmware.size / p.size).toLocaleString(undefined, {maximumFractionDigits: 1});
-            entry.textContent += ' (' + (node.stale ? 'last reported running firmware: ' : 'running firmware: ') + Number(node.firmware.size).toLocaleString() + ' bytes, ' + percent + '% used)';
-            entry.title = 'ESP-IDF image length; secure boot signature data and padding may be additional. This is not an OTA fit check.';
-          }
+          const size = document.createElement('span'); size.textContent = Number(p.size).toLocaleString() + ' bytes';
+          entry.append(label, size);
           entries.append(entry);
         }
-        const storage = document.createElement('p'); storage.textContent = 'Storage: ' + fit + '. A size check does not guarantee an update. Devices report periodically; requests may not receive a response.';
-        const version = document.createElement('p'); version.textContent = versionText + ' — ' + versionStatus + '.';
-        details.append(summary, storage, version, fitIcon, entries); row.append(details);
+        if (!entries.children.length) {
+          const unavailable = document.createElement('li'); unavailable.textContent = 'Unavailable'; entries.append(unavailable);
+        }
+        const version = document.createElement('p'); version.className = 'list-version';
+        version.append(document.createTextNode('List version: '));
+        const versionValue = document.createElement('span'); versionValue.textContent = node.list_version || (node.list_status === 'absent' ? 'absent' : 'unavailable');
+        if (!node.list_version) versionValue.dataset.state = 'unavailable';
+        else if (!node.stale && !updating && !failed && ['current', 'obsolete'].includes(node.list_status)) versionValue.dataset.state = node.list_status;
+        version.append(versionValue);
+        const installed = node.list_installed_at ? new Date(node.list_installed_at * 1000).toLocaleString() : 'Unknown';
+        const lastUpdated = document.createElement('div'); lastUpdated.textContent = 'List last updated: ' + (node.list_status === 'absent' ? 'absent' : installed);
+        const partitionsLabel = document.createElement('p'); partitionsLabel.className = 'partition-label'; partitionsLabel.textContent = 'Partitions';
+        details.append(summary);
+        if (errorText) {
+          const errorNote = document.createElement('p'); errorNote.className = 'prerequisite-note';
+          errorNote.textContent = 'Last update failed: ' + errorText + '.'; details.append(errorNote);
+        }
+        if (!node.stale && reasons.length) {
+          const prerequisiteNote = document.createElement('p'); prerequisiteNote.className = 'prerequisite-note';
+          prerequisiteNote.textContent = 'List updates unavailable: ' + reasonText + '.'; details.append(prerequisiteNote);
+        } else if (!node.stale && node.can_refresh === false) {
+          const listenerNote = document.createElement('p'); listenerNote.className = 'prerequisite-note';
+          listenerNote.textContent = 'On-demand requests unavailable: device listener or report address unavailable.'; details.append(listenerNote);
+        }
+        if (!node.stale && node.list_status === 'obsolete' && m) {
+          const estimate = document.createElement('div'); estimate.className = 'new-list-size';
+          estimate.append(document.createTextNode('New list size: '));
+          const value = document.createElement('span');
+          if (newListPercent !== null) {
+            const percent = newListPercent;
+            value.textContent = percent.toLocaleString(undefined, {maximumFractionDigits: 1}) + '% of update slot';
+            value.dataset.state = percent > 100 ? 'error' : percent > 90 ? 'warning' : 'fit';
+            estimate.title = 'Size comparison against the reported update slot; it does not guarantee an update.';
+          } else value.textContent = 'update slot capacity unavailable';
+          estimate.append(value); details.append(estimate);
+        }
+        details.append(version);
+        const slotUsage = document.createElement('div'); slotUsage.className = 'list-slot-usage';
+        const listSize = node.list_storage && Number(node.list_storage.size);
+        const listCapacity = Number(node.capacity);
+        slotUsage.textContent = 'List slot usage: ' + (node.list_status === 'absent' ? 'absent' : node.list_storage && Number.isFinite(listSize) && listSize >= 0 && Number.isFinite(listCapacity) && listCapacity > 0
+          ? (100 * listSize / listCapacity).toLocaleString(undefined, {maximumFractionDigits:1}) + '% of slot' : 'unavailable');
+        details.append(slotUsage, lastUpdated);
+        {
+          const component = document.createElement('div'); component.className = 'device-component';
+          component.append(document.createTextNode('DNShole version: '));
+          const componentValue = document.createElement('span'); componentValue.textContent = node.component_version || 'unavailable';
+          if (!node.component_version) componentValue.dataset.state = 'unavailable';
+          else if (!node.stale && typeof node.component_upgrade_available === 'boolean') componentValue.dataset.state = node.component_upgrade_available ? 'obsolete' : 'current';
+          component.append(componentValue);
+          details.append(component);
+        }
+        const firmwareSize = document.createElement('div'); firmwareSize.className = 'firmware-size';
+        const firmwarePartition = node.firmware && (Array.isArray(node.partitions) ? node.partitions : []).find(p => p.type === 0 && p.offset === node.firmware.offset);
+        const imageSize = node.firmware && Number(node.firmware.size);
+        const partitionSize = firmwarePartition && Number(firmwarePartition.size);
+        if (firmwarePartition && Number.isFinite(imageSize) && imageSize >= 0 && Number.isFinite(partitionSize) && partitionSize >= imageSize) {
+          const mib = bytes => (bytes / 1048576).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2}) + ' MiB';
+          firmwareSize.textContent = 'Firmware size: ' + mib(imageSize) + ' (' + mib(partitionSize - imageSize) + ' free)';
+          firmwareSize.title = 'Free space is in the running partition. ESP-IDF image length; secure boot signature data and padding may be additional. This is not an OTA fit check.';
+        } else firmwareSize.textContent = 'Firmware size: unavailable';
+        details.append(firmwareSize, partitionsLabel, entries);
+        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-device';
+        remove.textContent = 'Remove device'; remove.setAttribute('aria-label', 'Remove ' + node.node);
+        remove.addEventListener('click', () => removeDevice(node.node, remove));
+        details.append(remove); row.append(details);
       }
       const lastSeen = document.createElement('div'); lastSeen.className = 'device-last-seen';
-      const installed = node.list_installed_at ? new Date(node.list_installed_at * 1000).toLocaleString() : 'Unknown';
-      const lastUpdated = document.createElement('div'); lastUpdated.textContent = 'List last updated: ' + installed;
-      const seen = document.createElement('div'); seen.textContent = 'Last seen: ' + new Date(node.last_seen).toLocaleString();
+      const lastSeenDate = node.last_seen ? new Date(node.last_seen) : null;
+      const seen = document.createElement('div'); seen.append(document.createTextNode('Last report: '));
+      const seenValue = document.createElement('span'); seenValue.textContent = lastSeenDate && !Number.isNaN(lastSeenDate.getTime()) ? lastSeenDate.toLocaleString() : 'Unknown';
+      if (node.stale && !node.likely_offline) seenValue.dataset.stale = 'true';
+      seen.append(seenValue);
       lastSeen.append(seen);
-      if (node.last_ip) { const ip = document.createElement('div'); ip.textContent = 'Last IP: ' + node.last_ip; lastSeen.append(ip); }
-      details.append(lastUpdated);
+      const ip = document.createElement('div'); ip.textContent = 'Last IP: ' + (node.last_ip || 'Unknown'); lastSeen.append(ip);
       row.append(lastSeen);
-      if (node.component_version) {
-        const component = document.createElement('div'); component.className = 'device-component';
-        component.textContent = 'Version: ' + node.component_version;
-        if (node.component_upgrade_available) {
-          const upgrade = document.createElement('span'); upgrade.className = 'upgrade';
-          upgrade.textContent = ' — Upgrade available: ' + node.latest_component_version;
-          component.append(upgrade);
-        }
-        details.append(component);
-      }
       nodeList.append(row);
     }
     const list = $('sources'); list.replaceChildren();
@@ -404,8 +574,8 @@
     clearTimeout(timer);
     pollInFlight = (async () => {
       try { const response = await fetch(endpoint('status'), {cache:'no-store'}); if (!response.ok) throw new Error(); render(await response.json()); return true; }
-      catch (_) { $('status-card').dataset.state = 'error'; $('status-title').textContent = 'Unable to load status'; $('status-description').textContent = 'Check that the app is running, then try again.'; $('status-icon').textContent = '!'; return false; }
-      finally { pollInFlight = null; timer = setTimeout(poll, running ? 2000 : 10000); }
+      catch (_) { if (awaitingSettingsRefresh) setSettingsMessage('Waiting for refresh status\u2026', 'loading'); $('status-card').dataset.state = 'error'; $('status-title').textContent = 'Unable to load status'; $('status-description').textContent = 'Check that the app is running, then try again.'; $('status-icon').textContent = '!'; return false; }
+      finally { pollInFlight = null; timer = setTimeout(poll, running || deviceUpdating ? 2000 : 10000); }
     })();
     return pollInFlight;
   }
@@ -421,6 +591,10 @@
       if (endpointName === 'refresh-devices' && result.requested) setTimeout(poll, 7000);
     } catch (_) { status.textContent = 'Could not send device requests.'; }
     finally { button.disabled = false; }
+  }
+  function setSettingsMessage(message, state = '') {
+    $('settings-message').textContent = message;
+    $('settings-message').dataset.state = state;
   }
   let settingsLoaded = false;
   const groupControls = {}, checkControls = {}, easylistControls = {};
@@ -453,11 +627,15 @@
         easylistControls[id] = input; label.append(input, document.createTextNode(data.easylist_catalog.display[id])); $('easylist-checks').append(label);
       }
       for (const source of data.settings.sources) addSource(source);
+      $('package-type').value = data.settings.package_type || 'names'; updatePackageWarning();
       $('blocklist').value = (data.settings.blocklist || []).join('\n');
       $('allowlist').value = data.settings.allowlist.join('\n'); settingsLoaded = true;
       $('settings-message').textContent = '';
     } catch (error) { $('settings-message').textContent = error.message || 'Could not load list settings.'; }
   }
+  function updatePackageWarning() { $('hash-warning').hidden = !['fnv40', 'fnv64'].includes($('package-type').value); }
+  $('package-type').addEventListener('change', updatePackageWarning);
+  updatePackageWarning();
   loadSettings();
   $('add-source').addEventListener('click', () => addSource());
   $('settings-form').addEventListener('submit', async event => {
@@ -471,14 +649,17 @@
     const sources = Array.from($('custom-sources').children, row => ({url:row.sourceControls.url.value.trim(), required:row.sourceControls.required.checked}));
     const blocklist = $('blocklist').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
     const allowlist = $('allowlist').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
-    const button = $('save-settings'); button.disabled = true; $('settings-message').textContent = 'Saving settings...';
+    if (savingSettings || running || awaitingSettingsRefresh) return;
+    savingSettings = true; setSettingsMessage('Saving settings\u2026', 'loading'); updateButton();
     try {
-      const response = await fetch(endpoint('settings'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({hagezi, easylist, sources, allowlist, blocklist})});
+      if (pollInFlight) await pollInFlight;
+      const response = await fetch(endpoint('settings'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({hagezi, easylist, sources, allowlist, blocklist, package_type:$('package-type').value})});
       const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Could not save settings.');
-      $('settings-message').textContent = 'Settings saved. Refresh started; the current list remains available until the build succeeds.';
+      awaitingSettingsRefresh = true;
+      setSettingsMessage('Refreshing the list\u2026', 'loading');
       await poll();
-    } catch (error) { $('settings-message').textContent = error.message || 'Could not save settings.'; }
-    finally { button.disabled = false; }
+    } catch (error) { setSettingsMessage(error.message || 'Could not save settings.', 'error'); }
+    finally { savingSettings = false; updateButton(); }
   });
   $('refresh-devices').addEventListener('click', () => requestDevices('refresh-devices', 'refresh-devices', 'a report'));
   $('test-form').addEventListener('submit', async event => {

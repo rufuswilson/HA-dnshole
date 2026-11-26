@@ -30,7 +30,7 @@ HISTORY_LIMIT = 50
 RETAIN_RECENT = 5
 BLOB_GRACE_SECONDS = 7 * 24 * 3600
 # Keep in sync with COMPONENT_VERSION in components/dnshole/dnshole.h.
-LATEST_COMPONENT_VERSION = "0.2.0"
+LATEST_COMPONENT_VERSION = "0.2.1"
 
 
 def retry_delay(failures, base=60, cap=3600):
@@ -113,7 +113,7 @@ def add_lines(domains, lines, allowed, record=None):
                     raise ValueError("list exceeds domain count limit")
 
 
-def finish_blob(domains, allowlist=(), minimum=None):
+def finish_blob(domains, allowlist=(), minimum=None, package_type="names"):
     minimum = MIN_COUNT if minimum is None else minimum
     if len(domains) < minimum:
         raise ValueError(f"only {len(domains)} domains; minimum is {minimum}")
@@ -128,7 +128,9 @@ def finish_blob(domains, allowlist=(), minimum=None):
                 break
             dot = domain.find(".", dot + 1)
     domains.difference_update(redundant)
-    return blocklist_format.encode_with_allowlist(domains, allowlist)
+    if package_type == "names":
+        return blocklist_format.encode_with_allowlist(domains, allowlist)
+    return blocklist_format.encode_hashes(domains, allowlist, {"fnv40": 40, "fnv64": 64}[package_type])
 
 
 def build_blob(lines, allowlist):
@@ -166,8 +168,10 @@ def configured_sources(config):
 
 
 def validate_settings(settings):
-    if not isinstance(settings, dict) or not {"hagezi", "sources", "allowlist"} <= set(settings) or set(settings) - {"hagezi", "easylist", "sources", "allowlist", "blocklist"}:
+    if not isinstance(settings, dict) or not {"hagezi", "sources", "allowlist"} <= set(settings) or set(settings) - {"hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type"}:
         raise ValueError("Invalid settings")
+    if settings.get("package_type", "names") not in ("names", "fnv40", "fnv64"):
+        raise ValueError("Invalid package type")
     selected = settings["hagezi"]
     definition = CATALOGS["hagezi"]
     grouped = {item for choices in definition["groups"].values() for item in choices}
@@ -201,6 +205,8 @@ def validate_settings(settings):
     if not isinstance(blocklist, list) or len(blocklist) > 10000 or any(not isinstance(x, str) or not normalize(x) for x in blocklist):
         raise ValueError("Invalid blocklist domain")
     clean = {"hagezi": dict(selected), "sources": [dict(x) for x in sources], "allowlist": [normalize(x) for x in allowlist]}
+    if "package_type" in settings:
+        clean["package_type"] = settings["package_type"]
     if "blocklist" in settings:
         clean["blocklist"] = [normalize(x) for x in blocklist]
     if "easylist" in settings:
@@ -349,6 +355,7 @@ class Generator:
         self.settings = {"hagezi": config.get("hagezi", {}), "sources": config.get("sources", []), "allowlist": config.get("allowlist", [])}
         if "blocklist" in config:
             self.settings["blocklist"] = config["blocklist"]
+        self.last_refresh_succeeded = None
         self.published_settings_digest = None
         try:
             saved = (self.settings_directory / "settings.json").read_text(encoding="utf-8")
@@ -447,15 +454,22 @@ class Generator:
             pass
 
     def record_node(self, report, peer=None, persist=True):
-        if not isinstance(report, dict) or not {"node", "partitions", "dns_port", "firmware", "list_sha256", "update_state", "list_slot_capacity"} <= set(report) or set(report) - {"node", "partitions", "refresh_port", "refresh_token", "can_update", "can_test_detail", "list_sha256", "update_state", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at", "list_slot_capacity"}:
+        if not isinstance(report, dict) or not {"report_version", "node", "partitions", "dns_port", "firmware", "list_sha256", "update_state", "update_error", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites"} <= set(report) or set(report) - {"report_version", "node", "partitions", "refresh_port", "refresh_token", "can_update", "can_test_detail", "list_sha256", "update_state", "update_error", "update_progress", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites"}:
             raise ValueError("invalid node report")
+        if type(report["report_version"]) is not int or report["report_version"] != 1:
+            raise ValueError("unsupported node report version")
         if "can_test_detail" in report and (type(report["can_test_detail"]) is not bool or not report.get("refresh_port")):
             raise ValueError("invalid diagnostic capability")
-        component_version = report.get("component_version")
-        if component_version is not None and (not isinstance(component_version, str) or not re.fullmatch(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})", component_version)):
+        prerequisites = report["update_prerequisites"]
+        if (not isinstance(prerequisites, list) or len(prerequisites) > 8 or
+                any(not isinstance(reason, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", reason) for reason in prerequisites) or
+                len(set(prerequisites)) != len(prerequisites)):
+            raise ValueError("invalid update prerequisites")
+        component_version = report["component_version"]
+        if not isinstance(component_version, str) or not re.fullmatch(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})", component_version):
             raise ValueError("invalid component version")
-        installed = report.get("list_installed_at")
-        if installed is not None and (type(installed) is not int or not 0 <= installed <= 253402300799):
+        installed = report["list_installed_at"]
+        if type(installed) is not int or not 0 <= installed <= 253402300799:
             raise ValueError("invalid list installation time")
         dns_port = report.get("dns_port")
         if type(dns_port) is not int or not 1 <= dns_port <= 65535:
@@ -464,9 +478,23 @@ class Generator:
         update_state = report["update_state"]
         if update_state not in ("idle", "updating", "error"):
             raise ValueError("invalid update state")
+        update_error = report.get("update_error")
+        if update_error is not None and (not isinstance(update_error, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", update_error) or update_state != "error"):
+            raise ValueError("invalid update error")
+        progress = report.get("update_progress")
+        if progress is not None:
+            if (update_state != "updating" or not isinstance(progress, dict) or
+                    not {"stage"} <= set(progress) or set(progress) - {"stage", "percent"} or
+                    progress["stage"] not in ("checking", "downloading", "copying", "verifying", "installing") or
+                    ("percent" in progress and (progress["stage"] not in ("downloading", "copying") or
+                     type(progress["percent"]) is not int or not 0 <= progress["percent"] <= 100))):
+                raise ValueError("invalid update progress")
+            progress = dict(progress)
         digest = report["list_sha256"]
-        if digest is not None and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+        if digest is not None and (not isinstance(digest, str) or (digest != "absent" and not re.fullmatch(r"[0-9a-f]{64}", digest))):
             raise ValueError("invalid list digest")
+        if digest == "absent" and report.get("list_storage") is not None:
+            raise ValueError("absent list cannot have storage")
         refresh_port, refresh_token = report.get("refresh_port"), report.get("refresh_token")
         if ("can_update" in report) != (refresh_port is not None) or ("can_update" in report and type(report["can_update"]) is not bool):
             raise ValueError("invalid update capability")
@@ -487,7 +515,9 @@ class Generator:
             raise ValueError("invalid partitions")
         clean, names = [], set()
         for part in partitions:
-            if not isinstance(part, dict) or set(part) != {"name", "type", "subtype", "offset", "size"}:
+            required = {"name", "type", "subtype", "offset", "size", "encrypted"}
+            if (not isinstance(part, dict) or not required <= set(part) or
+                    set(part) != required or type(part["encrypted"]) is not bool):
                 raise ValueError("invalid partition")
             name = part["name"]
             if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,16}", name) or name in names:
@@ -530,18 +560,31 @@ class Generator:
                                 "dns_endpoint": (str(address), dns_port) if address else None,
                                 "refresh_endpoint": (str(address), refresh_port, refresh_token) if address and refresh_port else None,
                                 "can_test_detail": report.get("can_test_detail", False),
-                                "update_supported": bool(report.get("can_update", False)),
-                                "list_sha256": digest, "update_state": update_state, "firmware": firmware,
+                                "update_supported": bool(report.get("can_update", False)) and not prerequisites,
+                                "list_sha256": digest, "update_state": update_state, "update_error": update_error, "update_progress": progress, "firmware": firmware,
                                 "list_storage": list_storage, "component_version": component_version,
-                                "list_installed_at": installed or None, "list_slot_capacity": slot_capacity}
+                                "list_installed_at": installed or None, "list_slot_capacity": slot_capacity,
+                                "update_prerequisites": list(prerequisites)}
             if persist:
                 self.saved_nodes[node] = {"report": report, "peer": str(address) if address else None,
                                           "last_seen": self.nodes[node]["last_seen"]}
                 atomic_write(self.settings_directory / "devices.json",
                              json.dumps(list(self.saved_nodes.values())).encode("utf-8"), private=True)
 
+    def remove_node(self, node):
+        with self.nodes_lock:
+            if node not in self.nodes:
+                return False
+            remaining = [entry for name, entry in self.saved_nodes.items() if name != node]
+            atomic_write(self.settings_directory / "devices.json",
+                         json.dumps(remaining).encode("utf-8"), private=True)
+            self.saved_nodes.pop(node, None)
+            self.nodes.pop(node, None)
+            return True
+
     def node_status(self):
         now = time.monotonic()
+        now_utc = datetime.now(timezone.utc)
         manifest = self.manifest
         size = manifest["size"] if manifest else None
         published = manifest.get("sha256") if manifest else None
@@ -549,16 +592,27 @@ class Generator:
             nodes = [dict(node) for node in self.nodes.values()]
         for node in nodes:
             node["stale"] = now - node.pop("received") > 900
+            # Restored reports are deliberately marked stale, but their original
+            # timestamp still determines whether the device may be offline.
+            try:
+                last_seen = datetime.fromisoformat(node["last_seen"])
+                node["likely_offline"] = (last_seen.tzinfo is not None and
+                                          (now_utc - last_seen).total_seconds() > 7200)
+            except (KeyError, TypeError, ValueError):
+                node["likely_offline"] = False
             dns_endpoint = node.pop("dns_endpoint")
             node["last_ip"] = dns_endpoint[0] if dns_endpoint else None
             node["can_test"] = bool(dns_endpoint) and not node["stale"]
             node["can_test_detail"] = node["can_test_detail"] and bool(node["refresh_endpoint"]) and not node["stale"]
             if node["stale"]:
                 node["update_state"] = None
+                node["update_error"] = None
+                node["update_progress"] = None
             digest = node.get("list_sha256")
-            node["list_status"] = ("unknown" if node["stale"] or not digest or not published
+            node["list_status"] = ("unknown" if node["stale"] else "absent" if digest == "absent"
+                                   else "unknown" if not digest or not published
                                    else "current" if digest == published else "obsolete")
-            node["list_version"] = digest[:24] if digest else None
+            node["list_version"] = digest[:24] if digest and digest != "absent" else None
             version = node["component_version"]
             node["component_upgrade_available"] = (tuple(map(int, version.split("."))) < tuple(map(int, LATEST_COMPONENT_VERSION.split(".")))) if version else None
             node["latest_component_version"] = LATEST_COMPONENT_VERSION
@@ -584,6 +638,8 @@ class Generator:
             node = self.nodes.get(node_name)
             endpoint = node.get("dns_endpoint") if node and time.monotonic() - node["received"] <= 900 else None
             node_digest = node.get("list_sha256") if endpoint else None
+            if node_digest == "absent":
+                node_digest = None
             diagnostic_endpoint = node.get("refresh_endpoint") if endpoint and node.get("can_test_detail") else None
         if not endpoint:
             raise ValueError("Device is unavailable or its report is stale")
@@ -643,9 +699,7 @@ class Generator:
                 raise ValueError("artifact digest mismatch")
             labels = name.split(".")
             suffixes = {".".join(labels[i:]) for i in range(len(labels) - 1)}
-            blocked, allowed = blocklist_format.sections(blob)
-            matches = suffixes.intersection(blocklist_format._decode_section(blocked, normalize))
-            allow_matches = suffixes.intersection(blocklist_format._decode_section(allowed, normalize))
+            matches, allow_matches = blocklist_format.matching_domains(blob, suffixes, normalize)
         except (OSError, ValueError):
             return {"status": "unavailable"}
         match = max(matches, key=len) if matches else None
@@ -702,13 +756,13 @@ class Generator:
             data = (self.directory / (digest + ".bin")).read_bytes()
             if m["size"] != len(data) or hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError("invalid artifact")
-            if type(m["format"]) is not int or m["format"] != 3 or data[:4] != b"DHP3":
+            if type(m["format"]) is not int or (m["format"], data[:4]) not in ((3, b"DHP3"), (4, b"DH40"), (5, b"DH64")):
                 raise ValueError("unsupported format")
             if "signature" in m:
                 if type(m.get("sequence")) is not int or not 1 <= m["sequence"] <= 9007199254740991:
                     raise ValueError("invalid publication sequence")
                 self.signing_key.public_key().verify(bytes.fromhex(m["signature"]), manifest_payload(m), ec.ECDSA(hashes.SHA256()))
-            if sum(1 for _ in blocklist_format.decode(data, normalize)) != m["count"]:
+            if blocklist_format.artifact_count(data, normalize) != m["count"]:
                 raise ValueError("invalid domain count")
             self.manifest = m
             try:
@@ -726,6 +780,7 @@ class Generator:
     def refresh(self, lock_held=False):
         if not lock_held and not self.lock.acquire(blocking=False):
             return False
+        self.last_refresh_succeeded = None
         provenance = None
         provenance_path = None
         try:
@@ -786,12 +841,12 @@ class Generator:
                 domains.update(custom_domains)
                 if len(domains) > blocklist_format.MAX_COUNT:
                     raise ValueError("list exceeds domain count limit")
-            blob = finish_blob(domains, allowed, minimum=0)
-            if sum(1 for _ in blocklist_format.decode(blob, normalize)) != len(domains):
+            blob = finish_blob(domains, allowed, minimum=0, package_type=settings.get("package_type", "names"))
+            if blocklist_format.artifact_count(blob, normalize) != len(domains):
                 raise ValueError("artifact self-test failed")
             digest = hashlib.sha256(blob).hexdigest()
             url = address["url"] + "/blobs/" + digest + ".bin"
-            m = {"format": 3, "version": digest[:24], "url": url, "size": len(blob), "count": len(domains), "sha256": digest}
+            m = {"format": {"names": 3, "fnv40": 4, "fnv64": 5}[settings.get("package_type", "names")], "version": digest[:24], "url": url, "size": len(blob), "count": len(domains), "sha256": digest}
             try:
                 sequence = int((self.directory / "sequence.txt").read_text()) + 1
             except FileNotFoundError:
@@ -837,9 +892,11 @@ class Generator:
             # Requests are best-effort; a successful publication remains valid
             # even when a node is offline or does not support on-demand updates.
             self.request_node_reports(update=True)
+            self.last_refresh_succeeded = True
             return True
         except Exception as exc:
             self.error = str(exc)
+            self.last_refresh_succeeded = False
             return False
         finally:
             if provenance is not None:
@@ -877,7 +934,7 @@ def handler(generator, admin=False):
             if admin and self.path.split("?")[0].endswith("/settings"):
                 return self.send(200, json.dumps({"settings": generator.settings, "catalog": CATALOGS["hagezi"], "easylist_catalog": CATALOGS["easylist"]}).encode(), "application/json")
             if admin and self.path.split("?")[0].endswith("/status"):
-                status = {"manifest": generator.manifest, "public_key": generator.public_key, "error": generator.error, "refreshing": generator.lock.locked(), "last_success": generator.last_success, "sources": generator.source_results, "history": generator.history, "nodes": generator.node_status(), "settings_published": (generator.published_settings_digest == settings_digest(generator.settings)) if generator.published_settings_digest else None, "advertised_address": generator.advertised_address()}
+                status = {"manifest": generator.manifest, "public_key": generator.public_key, "error": generator.error, "refreshing": generator.lock.locked(), "last_refresh_succeeded": generator.last_refresh_succeeded, "last_success": generator.last_success, "sources": generator.source_results, "history": generator.history, "nodes": generator.node_status(), "settings_published": (generator.published_settings_digest == settings_digest(generator.settings)) if generator.published_settings_digest else None, "advertised_address": generator.advertised_address()}
                 return self.send(200, json.dumps(status).encode(), "application/json")
             if admin:
                 return self.send(200, Path(__file__).with_name("dashboard.html").read_bytes(), "text/html; charset=utf-8")
@@ -945,6 +1002,27 @@ def handler(generator, admin=False):
                     return self.send(400, json.dumps({"error": str(exc)}).encode(), "application/json")
                 except OSError:
                     return self.send(502, b'{"error":"Device did not respond to the DNS query"}', "application/json")
+            if admin and self.path.split("?")[0].endswith("/remove-device"):
+                try:
+                    raw_length = self.headers.get("Content-Length", "")
+                    if (self.headers.get("Transfer-Encoding") is not None or not raw_length.isascii() or
+                            not raw_length.isdecimal() or not 1 <= int(raw_length) <= 128):
+                        raise ValueError("invalid request length")
+                    self.connection.settimeout(3)
+                    body = self.rfile.read(int(raw_length))
+                    if len(body) != int(raw_length):
+                        raise ValueError("incomplete request")
+                    request = json.loads(body)
+                    if (not isinstance(request, dict) or set(request) != {"node"} or
+                            not isinstance(request["node"], str) or
+                            not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", request["node"])):
+                        raise ValueError("invalid node")
+                    removed = generator.remove_node(request["node"])
+                except (ValueError, UnicodeError, RecursionError):
+                    return self.send(400, b'{"error":"Invalid request"}', "application/json")
+                except OSError:
+                    return self.send(500, b'{"error":"Could not remove device"}', "application/json")
+                return self.send(200 if removed else 404, json.dumps({"removed": removed}).encode(), "application/json")
             if admin and self.path.split("?")[0].endswith("/update-device"):
                 try:
                     raw_length = self.headers.get("Content-Length", "")

@@ -208,3 +208,5 @@ dnshole:
 ```
 
 For DNS redundancy, install at least two separately powered nodes and configure both addresses in your DHCP server or clients. Keep their upstream resolvers independent of the nodes and Home Assistant. Client failover behavior varies; verify it with your actual clients. Set `api.reboot_timeout: 0s` on each node so loss of Home Assistant does not cause API-triggered reboots. DNS and the last valid list remain available when the dashboard is offline, provided network and upstream DNS remain available.
+
+The Lists & allowlist dashboard offers compressed names, FNV-1a 40-bit, and FNV-1a 64-bit packages. Upgrade the component firmware before selecting a hash package. Hash collisions can cause false blocks or false allows; 40-bit hashes have a greater collision risk. See [the package format](BLOCKLIST_FORMAT.md).

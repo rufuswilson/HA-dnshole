@@ -1,4 +1,5 @@
 import hashlib
+from datetime import datetime, timedelta, timezone
 import json
 import shutil
 from pathlib import Path
@@ -17,10 +18,29 @@ import service
 from catalog import CATALOGS, HAGEZI
 
 
-NODE_STATUS = {"list_sha256": None, "update_state": "idle", "list_slot_capacity": 0}
+NODE_STATUS = {"report_version": 1, "list_sha256": None, "update_state": "idle", "update_error": None,
+               "component_version": "0.2.0", "list_installed_at": 0, "list_slot_capacity": 0,
+               "update_prerequisites": []}
 
 
 class ContractTests(unittest.TestCase):
+    def test_fnv_packages_publish_restore_and_validate(self):
+        fmt = service.blocklist_format
+        self.assertEqual(fmt.fnv1a("example.com", 64), 0x576846634e2714c6)
+        for kind, version in (("fnv40", 4), ("fnv64", 5)):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                g = service.Generator({"advertised_url": "http://example.com:8080"}, tmp)
+                g.save_settings({"hagezi": {}, "sources": [], "blocklist": ["example.com"],
+                                 "allowlist": ["safe.example.com"], "package_type": kind})
+                self.assertTrue(g.refresh(), g.error)
+                self.assertEqual(g.manifest["format"], version)
+                self.assertEqual(g.explain_published_domain("child.example.com", None)["status"], "matched")
+                self.assertEqual(g.explain_published_domain("safe.example.com", None)["status"], "allowed")
+                self.assertEqual(service.Generator({"advertised_url": "http://example.com:8080"}, tmp).manifest, g.manifest)
+                blob = (Path(tmp) / (g.manifest["sha256"] + ".bin")).read_bytes()
+                with self.assertRaises(ValueError):
+                    fmt.hash_sections(blob[:-1])
+
     def test_easylist_settings_expand_and_survive_restart(self):
         settings = {"hagezi": {}, "easylist": {"ads": True, "privacy": True}, "sources": [], "allowlist": []}
         with tempfile.TemporaryDirectory() as tmp:
@@ -446,7 +466,7 @@ class ContractTests(unittest.TestCase):
             g.manifest = {"size": 100}
             def report(name, size):
                 return {**NODE_STATUS, "node": name, "firmware": None, "dns_port": 53, "partitions": [{"name": "dnshole", "type": 1,
-                        "subtype": 64, "offset": 65536, "size": size}]}
+                        "subtype": 64, "offset": 65536, "size": size, "encrypted": False}]}
             split = {**report("split", 8192), "list_slot_capacity": 4096}
             g.record_node(split)
             with self.assertRaises(ValueError):
@@ -476,7 +496,7 @@ class ContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator({}, tmp)
             report = {**NODE_STATUS, "node": "device", "dns_port": 53, "partitions": [
-                {"name": "ota_0", "type": 0, "subtype": 16, "offset": 65536, "size": 4096}],
+                {"name": "ota_0", "type": 0, "subtype": 16, "offset": 65536, "size": 4096, "encrypted": False}],
                 "firmware": {"offset": 65536, "size": 2048}}
             g.record_node(report)
             self.assertEqual(g.node_status()[0]["firmware"], {"offset": 65536, "size": 2048})
@@ -494,7 +514,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": [],
                       "component_version": "0.1.0", "list_installed_at": 1767225600}
-            for version, expected in (("0.1.0", True), ("0.2.0", False), ("0.10.0", False), (None, None)):
+            for version, expected in (("0.1.0", True), ("0.2.0", True), ("0.2.1", False), ("0.10.0", False)):
                 with self.subTest(version=version):
                     g.record_node({**report, "component_version": version})
                     node = g.node_status()[0]
@@ -503,7 +523,7 @@ class ContractTests(unittest.TestCase):
             for invalid in (True, -1, 253402300800, "123"):
                 with self.subTest(installed=invalid), self.assertRaises(ValueError):
                     g.record_node({**report, "list_installed_at": invalid})
-            for invalid in ("1.0", "01.0.0", "1.0.0-beta", 1):
+            for invalid in (None, "1.0", "01.0.0", "1.0.0-beta", 1):
                 with self.subTest(version=invalid), self.assertRaises(ValueError):
                     g.record_node({**report, "component_version": invalid})
             g.record_node({**report, "list_installed_at": 0})
@@ -517,7 +537,7 @@ class ContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator({}, tmp)
             report = {**NODE_STATUS, "node": "device", "dns_port": 53, "firmware": None,
-                      "partitions": [{"name": "dnshole_a", "type": 1, "subtype": 64, "offset": 4096, "size": 1024}]}
+                      "partitions": [{"name": "dnshole_a", "type": 1, "subtype": 64, "offset": 4096, "size": 1024, "encrypted": False}]}
             g.record_node({**report, "list_storage": {"offset": 4096, "size": 669}})
             self.assertEqual(g.node_status()[0]["list_storage"], {"offset": 4096, "size": 669})
             for invalid in ({}, {"offset": 4096, "size": 0}, {"offset": 4096, "size": 1025},
@@ -532,7 +552,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             g.manifest = {"size": 100}
             def part(name, size, kind=1):
-                return {"name": name, "type": kind, "subtype": 64, "offset": 65536, "size": size}
+                return {"name": name, "type": kind, "subtype": 64, "offset": 65536, "size": size, "encrypted": False}
             g.record_node({**NODE_STATUS, "node": "one", "firmware": None, "dns_port": 53, "list_slot_capacity": 110, "partitions": [part("dnshole_a", 220), part("dnshole_app", 1, 0)]})
             g.record_node({**NODE_STATUS, "node": "two", "firmware": None, "dns_port": 53, "partitions": [part("dnshole_a", 200), part("dnshole_b", 90)]})
             g.record_node({**NODE_STATUS, "node": "many", "firmware": None, "dns_port": 53, "partitions": [part("dnshole_a", 200), part("dnshole_b", 200), part("dnshole_c", 200)]})
@@ -583,7 +603,7 @@ class ContractTests(unittest.TestCase):
             try:
                 url = f"http://127.0.0.1:{server.server_port}/node-report"
                 body = json.dumps({**NODE_STATUS, "node": "esp-a", "firmware": None, "dns_port": 53, "list_slot_capacity": 32768, "partitions": [{"name": "dnshole", "type": 1,
-                                   "subtype": 64, "offset": 65536, "size": 65536}]}).encode()
+                                   "subtype": 64, "offset": 65536, "size": 65536, "encrypted": False}]}).encode()
                 with urlopen(Request(url, data=body, method="POST")) as response:
                     self.assertEqual(response.status, 204)
                 self.assertEqual(g.node_status()[0]["capacity"], 32768)
@@ -623,6 +643,35 @@ class ContractTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     g.record_node({**NODE_STATUS, "node": "bad", "firmware": None, "dns_port": 53, "partitions": [], "list_sha256": invalid})
 
+    def test_report_update_prerequisites_and_slot_capacity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            g.manifest = {"size": 100, "sha256": "a" * 64}
+            report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53,
+                      "partitions": [{"name": "dnshole", "type": 1, "subtype": 0, "offset": 4096, "size": 8192, "encrypted": False}],
+                      "list_slot_capacity": 4096, "refresh_port": 5354, "refresh_token": "a" * 32,
+                      "can_update": False, "update_prerequisites": ["list_partition_encrypted", "update_task_unavailable"]}
+            g.record_node(report, "127.0.0.1")
+            node = g.node_status()[0]
+            self.assertEqual(node["update_prerequisites"], ["list_partition_encrypted", "update_task_unavailable"])
+            self.assertEqual(node["capacity"], 4096)
+            self.assertTrue(node["fits"])
+            self.assertFalse(node["can_update"])
+            g.record_node({**report, "can_update": True}, "127.0.0.1")
+            self.assertFalse(g.node_status()[0]["can_update"])
+            self.assertEqual(g.request_node_reports(update=True), {"requested": 0, "failed": 0, "unsupported": 1})
+            restored = service.Generator({}, tmp).node_status()[0]
+            self.assertTrue(restored["stale"])
+            self.assertEqual(restored["update_prerequisites"], node["update_prerequisites"])
+            for invalid in ("missing", ["bad reason"], ["same", "same"], ["x"] * 9, [1], ["A"], True):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    g.record_node({**report, "update_prerequisites": invalid})
+            with self.assertRaises(ValueError):
+                g.record_node({key: value for key, value in report.items() if key != "update_prerequisites"})
+            for invalid in (None, True, 0, 2, "1"):
+                with self.subTest(version=invalid), self.assertRaises(ValueError):
+                    g.record_node({**report, "report_version": invalid})
+
     def test_on_demand_device_requests(self):
         with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as listener:
             listener.bind(("127.0.0.1", 0))
@@ -655,6 +704,34 @@ class ContractTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     g.record_node(bad, "127.0.0.1")
 
+    def test_offline_uses_report_timestamp_and_survives_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": []}
+            g.record_node(report, "127.0.0.1")
+            fixed = datetime.now(timezone.utc)
+
+            class FrozenDateTime(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return fixed
+
+            g.nodes["device"]["received"] -= 901
+            with patch.object(service, "datetime", FrozenDateTime):
+                g.nodes["device"]["last_seen"] = (fixed - timedelta(hours=2)).isoformat()
+                self.assertTrue(g.node_status()[0]["stale"])
+                self.assertFalse(g.node_status()[0]["likely_offline"])
+                old = (fixed - timedelta(hours=2, seconds=1)).isoformat()
+                g.nodes["device"]["last_seen"] = old
+                self.assertTrue(g.node_status()[0]["likely_offline"])
+                saved_path = Path(tmp) / "devices.json"
+                saved = json.loads(saved_path.read_text())
+                saved[0]["last_seen"] = old
+                saved_path.write_text(json.dumps(saved))
+                restored = service.Generator({}, tmp).node_status()[0]
+                self.assertTrue(restored["stale"])
+                self.assertTrue(restored["likely_offline"])
+
     def test_remembered_devices_survive_restart_and_refresh(self):
         with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as listener:
             listener.bind(("127.0.0.1", 0))
@@ -669,6 +746,7 @@ class ContractTests(unittest.TestCase):
             node = restored.node_status()[0]
             self.assertEqual((node["node"], node["last_ip"], node["last_seen"]), ("device", "127.0.0.1", last_seen))
             self.assertTrue(node["stale"])
+            self.assertFalse(node["likely_offline"])
             self.assertFalse(node["can_test"])
             self.assertNotIn(token, json.dumps(node))
             self.assertEqual(restored.request_node_reports()["requested"], 1)
@@ -708,11 +786,113 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(invalid.exception.code, 400)
                 with urlopen(base + "status") as response:
                     self.assertNotIn(token, response.read().decode())
+                with self.assertRaises(HTTPError) as public_remove:
+                    urlopen(Request(f"http://127.0.0.1:{server.server_port}/remove-device", data=b'{"node":"node"}', method="POST"))
+                self.assertEqual(public_remove.exception.code, 404)
+                with self.assertRaises(HTTPError) as invalid_remove:
+                    urlopen(Request(base + "remove-device", data=b'{"node":"../bad"}', method="POST"))
+                self.assertEqual(invalid_remove.exception.code, 400)
+                with patch.object(service, "atomic_write", side_effect=OSError("disk full")):
+                    with self.assertRaises(HTTPError) as failed_remove:
+                        urlopen(Request(base + "remove-device", data=b'{"node":"node"}', method="POST"))
+                    self.assertEqual(failed_remove.exception.code, 500)
+                self.assertEqual(len(g.node_status()), 1)
+                with urlopen(Request(base + "remove-device", data=b'{"node":"node"}', method="POST")) as response:
+                    self.assertTrue(json.load(response)["removed"])
+                self.assertEqual(g.node_status(), [])
+                self.assertEqual(service.Generator({}, tmp).node_status(), [])
+                with self.assertRaises(HTTPError) as missing_remove:
+                    urlopen(Request(base + "remove-device", data=b'{"node":"node"}', method="POST"))
+                self.assertEqual(missing_remove.exception.code, 404)
+                with urlopen(Request(report_url, data=json.dumps(report).encode(), method="POST")) as response:
+                    self.assertEqual(response.status, 204)
+                self.assertEqual(len(g.node_status()), 1)
             finally:
                 for s in (server, admin):
                     s.shutdown(); s.server_close()
                 for thread in threads:
                     thread.join()
+
+    def test_list_digest_distinguishes_absent_empty_and_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            empty_digest = hashlib.sha256(service.blocklist_format.encode_with_allowlist([], set())).hexdigest()
+            g.manifest = {"sha256": empty_digest, "size": 44}
+            base = {**NODE_STATUS, "node": "node", "partitions": [], "dns_port": 53, "firmware": None}
+            g.record_node({**base, "list_sha256": "absent"}, persist=False)
+            self.assertEqual(g.node_status()[0]["list_status"], "absent")
+            g.manifest = None
+            self.assertEqual(g.node_status()[0]["list_status"], "absent")
+            g.manifest = {"sha256": empty_digest, "size": 44}
+            g.record_node({**base, "list_sha256": empty_digest}, persist=False)
+            self.assertEqual(g.node_status()[0]["list_status"], "current")
+            g.record_node(base, persist=False)
+            self.assertEqual(g.node_status()[0]["list_status"], "unknown")
+            g.record_node({**base, "list_sha256": "absent"}, persist=False)
+            g.nodes["node"]["received"] -= 901
+            self.assertEqual(g.node_status()[0]["list_status"], "unknown")
+            for invalid in (0, "false", [], "ABSENT"):
+                with self.assertRaises(ValueError):
+                    g.record_node({**base, "list_sha256": invalid}, persist=False)
+            with self.assertRaises(ValueError):
+                g.record_node({**base, "list_sha256": "absent", "list_storage": {"offset": 1, "size": 1}}, persist=False)
+
+    def test_update_progress_is_validated_and_hidden_when_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            base = {**NODE_STATUS, "node": "node", "partitions": [], "dns_port": 53,
+                    "firmware": None, "update_state": "updating"}
+            for progress in ({"stage": "checking"}, {"stage": "verifying"},
+                             {"stage": "downloading", "percent": 0}, {"stage": "copying", "percent": 100}):
+                g.record_node({**base, "update_progress": progress}, persist=False)
+                self.assertEqual(g.node_status()[0]["update_progress"], progress)
+            g.nodes["node"]["received"] -= 901
+            self.assertIsNone(g.node_status()[0]["update_progress"])
+            for bad in ({}, {"stage": "other"}, {"stage": "checking", "percent": 1},
+                        {"stage": "downloading", "percent": -1}, {"stage": "copying", "percent": 101},
+                        {"stage": "copying", "percent": True}, {"stage": "verifying", "extra": 1}):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    g.record_node({**base, "update_progress": bad}, persist=False)
+            with self.assertRaises(ValueError):
+                g.record_node({**base, "update_state": "idle", "update_progress": {"stage": "checking"}}, persist=False)
+
+    def test_update_failure_reason_is_validated_saved_and_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            report = {**NODE_STATUS, "node": "node", "partitions": [], "dns_port": 53, "firmware": None,
+                      "update_state": "error", "update_error": "manifest_fetch"}
+            g.record_node(report, "127.0.0.1")
+            self.assertEqual(g.node_status()[0]["update_error"], "manifest_fetch")
+            restored = service.Generator({}, tmp)
+            self.assertIsNone(restored.node_status()[0]["update_error"])
+            self.assertEqual(restored.saved_nodes["node"]["report"]["update_error"], "manifest_fetch")
+            for bad in ("bad reason", "", "A", 1, "a" * 49):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    g.record_node({**report, "update_error": bad})
+            for state in ("idle", "updating"):
+                with self.assertRaises(ValueError):
+                    g.record_node({**report, "update_state": state})
+                g.record_node({**report, "update_state": state, "update_error": None})
+                self.assertIsNone(g.node_status()[0]["update_error"])
+            g.record_node({**report, "update_error": "future_reason"})
+            self.assertEqual(g.node_status()[0]["update_error"], "future_reason")
+
+    def test_partition_encryption_is_required_validated_and_restored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            partition = {"name": "dnshole", "type": 1, "subtype": 64, "offset": 4096, "size": 8192}
+            report = {**NODE_STATUS, "node": "node", "partitions": [partition], "dns_port": 53, "firmware": None}
+            with self.assertRaises(ValueError):
+                g.record_node(report, "127.0.0.1")
+            for flag in (True, False):
+                report["partitions"] = [{**partition, "encrypted": flag}]
+                g.record_node(report, "127.0.0.1")
+                self.assertIs(g.node_status()[0]["partitions"][0]["encrypted"], flag)
+                self.assertIs(service.Generator({}, tmp).node_status()[0]["partitions"][0]["encrypted"], flag)
+            for flag in (None, 1, "true"):
+                report["partitions"] = [{**partition, "encrypted": flag}]
+                with self.assertRaises(ValueError):
+                    g.record_node(report, "127.0.0.1")
 
     def test_unknown_report_fields_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
