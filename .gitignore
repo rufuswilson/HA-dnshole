@@ -3,3 +3,5 @@ __pycache__/
 .esphome/
 secrets.yaml
 .esphome-*
+repos
+.codex-attachments

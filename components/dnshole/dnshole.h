@@ -21,7 +21,7 @@
 #include <cstring>
 
 namespace esphome { namespace DNShole {
-static constexpr char COMPONENT_VERSION[] = "0.2.1";
+static constexpr char COMPONENT_VERSION[] = "0.2.2";
 class DNShole;
 class FilteringSwitch : public switch_::Switch {
  public:

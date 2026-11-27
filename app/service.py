@@ -30,7 +30,7 @@ HISTORY_LIMIT = 50
 RETAIN_RECENT = 5
 BLOB_GRACE_SECONDS = 7 * 24 * 3600
 # Keep in sync with COMPONENT_VERSION in components/dnshole/dnshole.h.
-LATEST_COMPONENT_VERSION = "0.2.1"
+LATEST_COMPONENT_VERSION = "0.2.2"
 
 
 def retry_delay(failures, base=60, cap=3600):
@@ -50,11 +50,7 @@ def signing_key(directory):
     except FileNotFoundError:
         manifest_path = directory / "manifest.json"
         if manifest_path.exists():
-            try:
-                if "signature" in json.loads(manifest_path.read_text()):
-                    raise RuntimeError("Publisher signing key is missing; restore it from backup")
-            except (OSError, ValueError, TypeError):
-                raise RuntimeError("Cannot inspect existing manifest before creating publisher key") from None
+            raise RuntimeError("Publisher signing key is missing; restore it from backup")
         key = ec.generate_private_key(ec.SECP256R1())
         data = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -458,8 +454,6 @@ class Generator:
             raise ValueError("invalid node report")
         if type(report["report_version"]) is not int or report["report_version"] != 1:
             raise ValueError("unsupported node report version")
-        if "can_test_detail" in report and (type(report["can_test_detail"]) is not bool or not report.get("refresh_port")):
-            raise ValueError("invalid diagnostic capability")
         prerequisites = report["update_prerequisites"]
         if (not isinstance(prerequisites, list) or len(prerequisites) > 8 or
                 any(not isinstance(reason, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", reason) for reason in prerequisites) or
@@ -496,6 +490,8 @@ class Generator:
         if digest == "absent" and report.get("list_storage") is not None:
             raise ValueError("absent list cannot have storage")
         refresh_port, refresh_token = report.get("refresh_port"), report.get("refresh_token")
+        if ("can_test_detail" in report) != (refresh_port is not None) or ("can_test_detail" in report and type(report["can_test_detail"]) is not bool):
+            raise ValueError("invalid diagnostic capability")
         if ("can_update" in report) != (refresh_port is not None) or ("can_update" in report and type(report["can_update"]) is not bool):
             raise ValueError("invalid update capability")
         if (refresh_port is None) != (refresh_token is None):
@@ -758,10 +754,11 @@ class Generator:
                 raise ValueError("invalid artifact")
             if type(m["format"]) is not int or (m["format"], data[:4]) not in ((3, b"DHP3"), (4, b"DH40"), (5, b"DH64")):
                 raise ValueError("unsupported format")
-            if "signature" in m:
-                if type(m.get("sequence")) is not int or not 1 <= m["sequence"] <= 9007199254740991:
-                    raise ValueError("invalid publication sequence")
-                self.signing_key.public_key().verify(bytes.fromhex(m["signature"]), manifest_payload(m), ec.ECDSA(hashes.SHA256()))
+            if type(m["sequence"]) is not int or not 1 <= m["sequence"] <= 9007199254740991:
+                raise ValueError("invalid publication sequence")
+            if not isinstance(m["signature"], str) or not re.fullmatch(r"(?:[0-9a-f]{2}){8,72}", m["signature"]):
+                raise ValueError("invalid manifest signature")
+            self.signing_key.public_key().verify(bytes.fromhex(m["signature"]), manifest_payload(m), ec.ECDSA(hashes.SHA256()))
             if blocklist_format.artifact_count(data, normalize) != m["count"]:
                 raise ValueError("invalid domain count")
             self.manifest = m
@@ -850,10 +847,10 @@ class Generator:
             try:
                 sequence = int((self.directory / "sequence.txt").read_text()) + 1
             except FileNotFoundError:
-                if self.manifest and "signature" in self.manifest:
+                if self.manifest:
                     raise ValueError("Publication sequence is missing; restore it from backup")
                 sequence = 1
-            if self.manifest and "sequence" in self.manifest and sequence <= self.manifest["sequence"]:
+            if self.manifest and sequence <= self.manifest["sequence"]:
                 raise ValueError("Publication sequence moved backwards; restore a current backup")
             if not 1 <= sequence <= 9007199254740991:
                 raise ValueError("Invalid publication sequence")

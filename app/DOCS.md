@@ -30,6 +30,29 @@ Port `8080/tcp` serves updates and reports on the trusted LAN. Port `8081/tcp` i
 
 The app creates a signing key and sequence for authenticated updates. Configure the publisher public key on each node; without it, updates are unauthenticated and lack replay protection. Back up the app's private data, including `signing-key.pem` and `sequence.txt`, together. Losing the key requires provisioning a new key on each node; restoring an older sequence can cause nodes to reject updates. Uninstalling removes private app data even when the configuration folder is retained.
 
+## Features
+
+| Feature | What it does |
+| --- | --- |
+| DNS filtering | ESPHome nodes block listed domains and their subdomains; allowlist entries take precedence. |
+| Blocklist management | Select HaGeZi presets, add required or optional custom sources, and manage custom blocked and allowed domains in the dashboard. |
+| List updates | Automatically or manually refresh and publish lists; nodes poll for updates and can be prompted to check. Two flash slots retain a previous list for recovery. |
+| Update verification | Nodes validate list format and SHA-256; an optional publisher key enables signed manifest verification and replay protection. |
+| DNS forwarding | UDP and TCP over IPv4, A and AAAA queries, and ordered failover across up to four IPv4 upstream resolvers. |
+| Monitoring and diagnostics | View device list status and partition capacity, test DNS queries, and expose optional ESPHome status, counters and filtering controls to Home Assistant. |
+| Offline operation | Nodes keep serving DNS with their last valid list while the dashboard is offline, as long as their network and upstream DNS remain available. |
+
+## Missing features and limitations
+
+These are current limitations. See the [component documentation](https://github.com/rufuswilson/HA-DNShole/blob/stable/components/dnshole/README.md) for protocol and capacity limits.
+
+| Feature | Current limitation |
+| --- | --- |
+| IPv6 DNS transport | Clients and upstream resolvers use IPv4 transport; AAAA queries over IPv4 are supported. |
+| Full adblock rule syntax | Sources support hosts files, domain lists and exact `\|\|domain^` rules; exceptions and more complex adblock rules are ignored. |
+| Authenticated device reports and requests | Reports and refresh requests are unauthenticated; restrict them and the distribution port to a trusted network. |
+| Automatic ESPHome firmware upgrades | Updating the component requires rebuilding and installing the device firmware. |
+
 ## Troubleshooting
 
 Check the app logs and the dashboard's publication status if a refresh fails. Required sources must succeed; failed optional sources can be omitted. If devices cannot download updates, check their configured host and port, the app's advertised URL, network access, and available partition space. For additional details, see the [project documentation](https://github.com/rufuswilson/HA-DNShole).
@@ -40,4 +63,4 @@ To remove a device from the dashboard, open its **Details** and select **Remove 
 
 The Lists & allowlist page offers compressed names, FNV-1a 40-bit, and FNV-1a 64-bit packages. Upgrade the component firmware before choosing a hash package. Hash collisions may cause false blocks or false allows; 40-bit hashes have a greater collision risk.
 
-Device details show unmet list-update prerequisites reported by compatible firmware. Slot capacity is reported separately from update availability. Install the updated dashboard before updating device firmware; older dashboards reject the new report field.
+Device details show unmet list-update prerequisites reported by current firmware. Slot capacity is reported separately from update availability. Install matching app and component versions; older device reports are rejected.

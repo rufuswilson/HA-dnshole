@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.3
+
+- Require a valid sequence and a correctly formatted signature in all manifests, including when a device has no publisher key configured. The app verifies saved manifests and does not restore unsigned publications; a missing publisher key must be restored from backup if a manifest exists.
+- Report more specific publisher key, signature, replay protection, and cryptographic errors to help diagnose failed updates.
+- Tighten validation of device diagnostic capability reports, and document the project's features and limitations.
+- Update the dashboard and ESPHome component together (component 0.2.2).
+
 ## 0.7.2
 
 - Add optional FNV-1a 40-bit and 64-bit blocklist packages alongside compressed names. Hash collisions can cause false blocks or false allows, especially with 40-bit hashes; upgrade device firmware before selecting either hash format.

@@ -203,6 +203,20 @@ vm.runInNewContext(script, context);
   let failedNode = elements.get('nodes').children[1];
   assert.equal(failedNode.children[4].children.find(child => child.className === 'prerequisite-note').textContent, 'Last update failed: Could not fetch the manifest.');
   assert.match(versionBadge(failedNode).title, /Could not fetch the manifest/);
+  for (const [code, message] of Object.entries({
+    publisher_key_invalid: 'The configured publisher public key is invalid',
+    manifest_signature: 'Manifest signature verification failed; check the publisher key and manifest',
+    manifest_replay: 'Manifest rejected by replay protection; check the publication sequence',
+    replay_state_read: 'Could not open or read replay protection state from device storage',
+    replay_state_write: 'Could not save replay protection state to device storage',
+    manifest_crypto: 'A manifest cryptographic operation failed',
+  })) {
+    data.nodes[1].update_error = code;
+    await button.listeners.click();
+    failedNode = elements.get('nodes').children[1];
+    assert.equal(failedNode.children[4].children.find(child => child.className === 'prerequisite-note').textContent, 'Last update failed: ' + message + '.');
+    assert.match(versionBadge(failedNode).title, new RegExp(message));
+  }
   data.nodes[1].update_error = 'future_reason';
   await button.listeners.click();
   assert.match(elements.get('nodes').children[1].children[4].children.find(child => child.className === 'prerequisite-note').textContent, /Unrecognized failure: future_reason/);

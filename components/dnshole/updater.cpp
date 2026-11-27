@@ -96,39 +96,46 @@ bool decode_hex(const char *s, uint8_t *out, size_t bytes) {
   }
   return true;
 }
-bool verify_manifest(const char *key, const char *signature, const char *payload, uint64_t sequence) {
+UpdateError verify_manifest(const char *key, const char *signature, const char *payload, uint64_t sequence) {
   uint8_t public_key[65], sig[72], hash[32];
-  if (!decode_hex(key, public_key, sizeof(public_key)) || !signature) return false;
+  if (!decode_hex(key, public_key, sizeof(public_key))) return UpdateError::PUBLISHER_KEY_INVALID;
+  if (!signature) return UpdateError::MANIFEST_INVALID;
   size_t sig_len = strlen(signature) / 2;
-  if (sig_len < 8 || sig_len > sizeof(sig) || !decode_hex(signature, sig, sig_len) ||
-      mbedtls_sha256(reinterpret_cast<const uint8_t *>(payload), strlen(payload), hash, 0) != 0) return false;
+  if (sig_len < 8 || sig_len > sizeof(sig) || !decode_hex(signature, sig, sig_len)) return UpdateError::MANIFEST_INVALID;
+  if (mbedtls_sha256(reinterpret_cast<const uint8_t *>(payload), strlen(payload), hash, 0) != 0)
+    return UpdateError::MANIFEST_CRYPTO;
   mbedtls_ecdsa_context ctx; mbedtls_ecdsa_init(&ctx);
-  bool ok = mbedtls_ecp_group_load(&ctx.MBEDTLS_PRIVATE(grp), MBEDTLS_ECP_DP_SECP256R1) == 0 &&
-      mbedtls_ecp_point_read_binary(&ctx.MBEDTLS_PRIVATE(grp), &ctx.MBEDTLS_PRIVATE(Q), public_key, sizeof(public_key)) == 0 &&
-      mbedtls_ecdsa_read_signature(&ctx, hash, sizeof(hash), sig, sig_len) == 0;
+  if (mbedtls_ecp_group_load(&ctx.MBEDTLS_PRIVATE(grp), MBEDTLS_ECP_DP_SECP256R1) != 0) {
+    mbedtls_ecdsa_free(&ctx); return UpdateError::MANIFEST_CRYPTO;
+  }
+  if (mbedtls_ecp_point_read_binary(&ctx.MBEDTLS_PRIVATE(grp), &ctx.MBEDTLS_PRIVATE(Q), public_key, sizeof(public_key)) != 0 ||
+      mbedtls_ecp_check_pubkey(&ctx.MBEDTLS_PRIVATE(grp), &ctx.MBEDTLS_PRIVATE(Q)) != 0) {
+    mbedtls_ecdsa_free(&ctx); return UpdateError::PUBLISHER_KEY_INVALID;
+  }
+  bool ok = mbedtls_ecdsa_read_signature(&ctx, hash, sizeof(hash), sig, sig_len) == 0;
   mbedtls_ecdsa_free(&ctx);
-  if (!ok) { ESP_LOGW(TAG, "Manifest signature verification failed; check the publisher key"); return false; }
+  if (!ok) { ESP_LOGW(TAG, "Manifest signature verification failed; check the publisher key and manifest"); return UpdateError::MANIFEST_SIGNATURE; }
   struct Replay { uint64_t sequence; uint8_t hash[32]; uint8_t key_hash[32]; } saved{};
   uint8_t key_hash[32];
-  if (mbedtls_sha256(public_key, sizeof(public_key), key_hash, 0) != 0) return false;
+  if (mbedtls_sha256(public_key, sizeof(public_key), key_hash, 0) != 0) return UpdateError::MANIFEST_CRYPTO;
   nvs_handle_t nvs;
   if (nvs_open("dnshole_lists", NVS_READWRITE, &nvs) != ESP_OK) {
-    ESP_LOGW(TAG, "Could not open replay protection state in NVS"); return false;
+    ESP_LOGW(TAG, "Could not open replay protection state in NVS"); return UpdateError::REPLAY_STATE_READ;
   }
   size_t size = sizeof(saved);
   esp_err_t err = nvs_get_blob(nvs, "replay", &saved, &size);
   if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
-    ESP_LOGW(TAG, "Could not read replay protection state: %s", esp_err_to_name(err)); nvs_close(nvs); return false;
+    ESP_LOGW(TAG, "Could not read replay protection state: %s", esp_err_to_name(err)); nvs_close(nvs); return UpdateError::REPLAY_STATE_READ;
   }
   if (err == ESP_OK && size != sizeof(saved)) {
-    ESP_LOGW(TAG, "Invalid replay protection state in NVS"); nvs_close(nvs); return false;
+    ESP_LOGW(TAG, "Invalid replay protection state in NVS"); nvs_close(nvs); return UpdateError::REPLAY_STATE_READ;
   }
   if (err == ESP_OK && memcmp(saved.key_hash, key_hash, sizeof(key_hash))) err = ESP_ERR_NVS_NOT_FOUND;
   if (err == ESP_OK && (sequence < saved.sequence ||
       (sequence == saved.sequence && memcmp(saved.hash, hash, sizeof(hash))))) {
     ESP_LOGW(TAG, "Manifest rejected by replay protection: sequence %llu, stored sequence %llu",
              static_cast<unsigned long long>(sequence), static_cast<unsigned long long>(saved.sequence));
-    nvs_close(nvs); return false;
+    nvs_close(nvs); return UpdateError::MANIFEST_REPLAY;
   }
   if (err == ESP_ERR_NVS_NOT_FOUND || sequence > saved.sequence) {
     saved.sequence = sequence; memcpy(saved.hash, hash, sizeof(hash));
@@ -136,7 +143,7 @@ bool verify_manifest(const char *key, const char *signature, const char *payload
     ok = nvs_set_blob(nvs, "replay", &saved, sizeof(saved)) == ESP_OK && nvs_commit(nvs) == ESP_OK;
     if (!ok) ESP_LOGW(TAG, "Could not save replay protection state in NVS");
   }
-  nvs_close(nvs); return ok;
+  nvs_close(nvs); return ok ? UpdateError::NONE : UpdateError::REPLAY_STATE_WRITE;
 }
 #endif
 bool number(cJSON *root, const char *key, uint32_t &out) {
@@ -257,26 +264,37 @@ UpdateError DNShole::update_once() {
        number(json, "count", count) && count <= MAX_COUNT && cJSON_IsString(url_item) &&
        url_item->valuestring && strlen(url_item->valuestring) < sizeof(url) && cJSON_IsString(hash_item) &&
        parse_digest(hash_item->valuestring, expected) && valid_time;
-  UpdateError manifest_error = UpdateError::MANIFEST_INVALID;
-#ifdef USE_DNSHOLE_SIGNATURE_VERIFICATION
   cJSON *sequence_item = cJSON_GetObjectItemCaseSensitive(json, "sequence");
   cJSON *signature_item = cJSON_GetObjectItemCaseSensitive(json, "signature");
   ok = ok && cJSON_IsNumber(sequence_item) && std::isfinite(sequence_item->valuedouble) &&
       sequence_item->valuedouble >= 1 && sequence_item->valuedouble <= 9007199254740991.0 &&
-      std::floor(sequence_item->valuedouble) == sequence_item->valuedouble && cJSON_IsString(signature_item);
+      std::floor(sequence_item->valuedouble) == sequence_item->valuedouble && cJSON_IsString(signature_item) &&
+      signature_item->valuestring;
+  if (ok) {
+    size_t len = strlen(signature_item->valuestring);
+    ok = len >= 16 && len <= 144 && len % 2 == 0;
+    for (size_t i = 0; ok && i < len; ++i) {
+      char c = signature_item->valuestring[i];
+      ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    }
+  }
+  UpdateError manifest_error = UpdateError::MANIFEST_INVALID;
   if (!ok) ESP_LOGW(TAG, "Manifest fields are missing or invalid");
+#ifdef USE_DNSHOLE_SIGNATURE_VERIFICATION
   if (ok) {
     uint64_t sequence = static_cast<uint64_t>(sequence_item->valuedouble);
     char payload[512];
     int written = snprintf(payload, sizeof(payload), "DNShole-MANIFEST-1\n%llu\n%u\n%u\n%u\n%s\n%s\n",
         static_cast<unsigned long long>(sequence), static_cast<unsigned>(format), static_cast<unsigned>(size),
         static_cast<unsigned>(count), hash_item->valuestring, url_item->valuestring);
-    ok = written > 0 && static_cast<size_t>(written) < sizeof(payload) &&
-         verify_manifest(publisher_public_key_, signature_item->valuestring, payload, sequence);
-    if (!ok) { ESP_LOGW(TAG, "Manifest authentication or replay protection failed (check publisher key and sequence)"); manifest_error = UpdateError::MANIFEST_AUTHENTICATION; }
+    if (written <= 0 || static_cast<size_t>(written) >= sizeof(payload)) {
+      manifest_error = UpdateError::MANIFEST_INVALID;
+    } else {
+      manifest_error = verify_manifest(publisher_public_key_, signature_item->valuestring, payload, sequence);
+    }
+    ok = manifest_error == UpdateError::NONE;
+    if (!ok) ESP_LOGW(TAG, "Manifest verification failed: %s", update_error_name(manifest_error));
   }
-#else
-  if (!ok) ESP_LOGW(TAG, "Manifest fields are missing or invalid");
 #endif
   if (ok) strcpy(url, url_item->valuestring);
   cJSON_Delete(json);
