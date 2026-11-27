@@ -156,6 +156,23 @@ class ContractTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "signing key is missing"):
                 service.Generator({"advertised_url": "http://192.168.1.2:8080"}, tmp)
 
+    def test_restore_rejects_unsigned_or_invalid_manifests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = {"advertised_url": "http://192.168.1.2:8080"}
+            g = service.Generator(config, tmp)
+            self.assertTrue(g.refresh(), g.error)
+            manifest = g.manifest
+            for changes in ({"signature": None}, {"signature": "AA" * 32}, {"sequence": None}):
+                (root / "manifest.json").write_text(json.dumps({**manifest, **changes}))
+                self.assertIsNone(service.Generator(config, tmp).manifest)
+            for field in ("signature", "sequence"):
+                (root / "manifest.json").write_text(json.dumps({k: v for k, v in manifest.items() if k != field}))
+                self.assertIsNone(service.Generator(config, tmp).manifest)
+            (root / "signing-key.pem").unlink()
+            with self.assertRaisesRegex(RuntimeError, "signing key is missing"):
+                service.Generator(config, tmp)
+
     def test_retention_preserves_current_recent_and_grace_period(self):
         import os
         with tempfile.TemporaryDirectory() as tmp:
@@ -514,7 +531,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": [],
                       "component_version": "0.1.0", "list_installed_at": 1767225600}
-            for version, expected in (("0.1.0", True), ("0.2.0", True), ("0.2.1", False), ("0.10.0", False)):
+            for version, expected in (("0.1.0", True), ("0.2.1", True), ("0.2.2", False), ("0.10.0", False)):
                 with self.subTest(version=version):
                     g.record_node({**report, "component_version": version})
                     node = g.node_status()[0]
@@ -650,7 +667,7 @@ class ContractTests(unittest.TestCase):
             report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53,
                       "partitions": [{"name": "dnshole", "type": 1, "subtype": 0, "offset": 4096, "size": 8192, "encrypted": False}],
                       "list_slot_capacity": 4096, "refresh_port": 5354, "refresh_token": "a" * 32,
-                      "can_update": False, "update_prerequisites": ["list_partition_encrypted", "update_task_unavailable"]}
+                      "can_update": False, "can_test_detail": True, "update_prerequisites": ["list_partition_encrypted", "update_task_unavailable"]}
             g.record_node(report, "127.0.0.1")
             node = g.node_status()[0]
             self.assertEqual(node["update_prerequisites"], ["list_partition_encrypted", "update_task_unavailable"])
@@ -678,7 +695,7 @@ class ContractTests(unittest.TestCase):
             listener.settimeout(2)
             token = "ab" * 16
             report = {**NODE_STATUS, "node": "new", "firmware": None, "dns_port": 53, "partitions": [], "refresh_port": listener.getsockname()[1],
-                      "refresh_token": token, "can_update": True}
+                      "refresh_token": token, "can_update": True, "can_test_detail": True}
             g = service.Generator({}, tmp)
             g.record_node(report, "127.0.0.1")
             g.record_node({**NODE_STATUS, "node": "no-listener", "firmware": None, "dns_port": 53, "partitions": []}, "127.0.0.1")
@@ -698,9 +715,13 @@ class ContractTests(unittest.TestCase):
             self.assertTrue(node["can_update"])
             self.assertNotIn("refresh_endpoint", node)
             self.assertNotIn(token, json.dumps(node))
+            g.record_node({**report, "can_test_detail": False}, "127.0.0.1")
+            self.assertFalse(next(n for n in g.node_status() if n["node"] == "new")["can_test_detail"])
             for bad in ({**report, "refresh_token": "bad"}, {**report, "refresh_port": 53},
-                        {**report, "can_update": "true"},
-                        {key: value for key, value in report.items() if key != "can_update"}):
+                        {**report, "can_update": "true"}, {**report, "can_test_detail": "true"},
+                        {key: value for key, value in report.items() if key != "can_update"},
+                        {key: value for key, value in report.items() if key != "can_test_detail"},
+                        {**NODE_STATUS, "node": "bad", "firmware": None, "dns_port": 53, "partitions": [], "can_test_detail": True}):
                 with self.assertRaises(ValueError):
                     g.record_node(bad, "127.0.0.1")
 
@@ -738,7 +759,7 @@ class ContractTests(unittest.TestCase):
             listener.settimeout(2)
             token = "ab" * 16
             report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": [],
-                      "refresh_port": listener.getsockname()[1], "refresh_token": token, "can_update": True}
+                      "refresh_port": listener.getsockname()[1], "refresh_token": token, "can_update": True, "can_test_detail": True}
             g = service.Generator({}, tmp)
             g.record_node(report, "127.0.0.1")
             last_seen = g.node_status()[0]["last_seen"]
@@ -767,7 +788,7 @@ class ContractTests(unittest.TestCase):
             try:
                 token = "01" * 16
                 report = {**NODE_STATUS, "node": "node", "firmware": None, "dns_port": 53, "partitions": [], "refresh_port": listener.getsockname()[1],
-                          "refresh_token": token, "can_update": True}
+                          "refresh_token": token, "can_update": True, "can_test_detail": True}
                 report_url = f"http://127.0.0.1:{server.server_port}/node-report"
                 with urlopen(Request(report_url, data=json.dumps(report).encode(), method="POST")) as response:
                     self.assertEqual(response.status, 204)
@@ -866,6 +887,11 @@ class ContractTests(unittest.TestCase):
             restored = service.Generator({}, tmp)
             self.assertIsNone(restored.node_status()[0]["update_error"])
             self.assertEqual(restored.saved_nodes["node"]["report"]["update_error"], "manifest_fetch")
+            for code in ("publisher_key_invalid", "manifest_signature", "manifest_replay",
+                         "replay_state_read", "replay_state_write", "manifest_crypto"):
+                with self.subTest(code=code):
+                    g.record_node({**report, "update_error": code}, persist=False)
+                    self.assertEqual(g.node_status()[0]["update_error"], code)
             for bad in ("bad reason", "", "A", 1, "a" * 49):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     g.record_node({**report, "update_error": bad})
@@ -1007,6 +1033,7 @@ class ContractTests(unittest.TestCase):
         manifest = {"format": 1, "version": digest[:24], "url": "http://192.168.1.2:8080/blobs/" + digest + ".bin", "size": len(legacy), "count": 10000, "sha256": digest}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            service.Generator(config, tmp)
             (root / (digest + ".bin")).write_bytes(legacy)
             (root / "manifest.json").write_text(json.dumps(manifest))
             g = service.Generator(config, tmp)

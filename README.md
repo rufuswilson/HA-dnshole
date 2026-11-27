@@ -10,6 +10,29 @@ Required Notice: Copyright (c) DNShole contributors.
 
 If you find DNShole useful, you can [support the project](https://wise.com/pay/me/cedricd38).
 
+## Features
+
+| Feature | What it does |
+| --- | --- |
+| DNS filtering | ESPHome nodes block listed domains and their subdomains; allowlist entries take precedence. |
+| Blocklist management | Select HaGeZi presets, add required or optional custom sources, and manage custom blocked and allowed domains in the dashboard. |
+| List updates | Automatically or manually refresh and publish lists; nodes poll for updates and can be prompted to check. Two flash slots retain a previous list for recovery. |
+| Update verification | Nodes validate list format and SHA-256; an optional publisher key enables signed manifest verification and replay protection. |
+| DNS forwarding | UDP and TCP over IPv4, A and AAAA queries, and ordered failover across up to four IPv4 upstream resolvers. |
+| Monitoring and diagnostics | View device list status and partition capacity, test DNS queries, and expose optional ESPHome status, counters and filtering controls to Home Assistant. |
+| Offline operation | Nodes keep serving DNS with their last valid list while the dashboard is offline, as long as their network and upstream DNS remain available. |
+
+## Missing features and limitations
+
+These are current limitations, not a commitment to implement them. See the [component documentation](components/dnshole/README.md) for protocol and capacity limits.
+
+| Feature | Current limitation |
+| --- | --- |
+| IPv6 DNS transport | Clients and upstream resolvers use IPv4 transport; AAAA queries over IPv4 are supported. |
+| Full adblock rule syntax | Sources support hosts files, domain lists and exact `\|\|domain^` rules; exceptions and more complex adblock rules are ignored. |
+| Authenticated device reports and requests | Reports and refresh requests are unauthenticated; restrict them and the distribution port to a trusted network. |
+| Automatic ESPHome firmware upgrades | Updating the component requires rebuilding and installing the device firmware. |
+
 ## Minimal ESPHome configuration
 
 This example uses a **WT32-ETH01 with 4 MiB of flash**. Replace `192.168.1.xxx` with the generator's reachable IPv4 address. The local source expects the repository's `components` directory next to the YAML file. For a different board, change the ESP32 board, flash size, Ethernet PHY and pins, and partition sizes to match the hardware; see [ESPHome's Ethernet documentation](https://esphome.io/components/ethernet/).
