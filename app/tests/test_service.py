@@ -531,7 +531,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": [],
                       "component_version": "0.1.0", "list_installed_at": 1767225600}
-            for version, expected in (("0.1.0", True), ("0.2.1", True), ("0.2.2", False), ("0.10.0", False)):
+            for version, expected in (("0.1.0", True), ("0.2.1", True), ("0.2.2", True), ("0.2.3", False), ("0.10.0", False)):
                 with self.subTest(version=version):
                     g.record_node({**report, "component_version": version})
                     node = g.node_status()[0]
@@ -688,6 +688,23 @@ class ContractTests(unittest.TestCase):
             for invalid in (None, True, 0, 2, "1"):
                 with self.subTest(version=invalid), self.assertRaises(ValueError):
                     g.record_node({**report, "report_version": invalid})
+
+    def test_dns_capacity_error_is_validated_and_persisted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": []}
+            for error in ("none", "dns_buffers", "tcp_queue", "tcp_workers", "tcp_task", "udp_sockets", "tcp_sockets", "future_error"):
+                with self.subTest(error=error):
+                    g.record_node({**report, "dns_capacity_error": error}, "127.0.0.1")
+                    node = g.node_status()[0]
+                    self.assertEqual(node["dns_capacity_error"], error)
+                    self.assertEqual(node["can_test"], error == "none")
+                    self.assertEqual(service.Generator({}, tmp).node_status()[0]["dns_capacity_error"], error)
+            for error in (True, 2, "bad reason", "X"):
+                with self.subTest(error=error), self.assertRaises(ValueError):
+                    g.record_node({**report, "dns_capacity_error": error})
+            g.record_node(report)
+            self.assertIsNone(g.node_status()[0]["dns_capacity_error"])
 
     def test_on_demand_device_requests(self):
         with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as listener:

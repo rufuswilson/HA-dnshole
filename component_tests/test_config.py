@@ -31,6 +31,57 @@ class ConfigTest(unittest.TestCase):
         self.assertIn("    update: 18080", changed.stdout)
         self.assertIn("    reporting: 18081", changed.stdout)
 
+    def test_concurrency_defaults_bounds_and_codegen(self):
+        defaults = self.validate("")
+        self.assertEqual(defaults.returncode, 0, defaults.stderr)
+        self.assertIn("    udp: 4", defaults.stdout)
+        self.assertIn("    tcp: 2", defaults.stdout)
+        for setting in ("udp: 0", "udp: 17", "tcp: 0", "tcp: 9"):
+            with self.subTest(setting=setting):
+                self.assertNotEqual(self.validate(f"  concurrency:\n    {setting}\n").returncode, 0)
+        root = Path(__file__).resolve().parent
+        fixture = (root / "validate.yaml").read_text(encoding="utf-8")
+        fixture = fixture.replace("path: ../components", "path: " + (root.parent / "components").as_posix())
+        fixture = fixture.replace("  host: 192.168.1.2\n", "  host: 192.168.1.2\n  concurrency:\n    udp: 16\n    tcp: 8\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.yaml"
+            config.write_text(fixture, encoding="utf-8")
+            result = subprocess.run([sys.executable, "-m", "esphome", "compile", "--only-generate", str(config)],
+                                    capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            defines = next(Path(tmp).rglob("defines.h")).read_text(encoding="utf-8")
+            self.assertIn("#define DNSHOLE_UDP_SLOTS 16", defines)
+            self.assertIn("#define DNSHOLE_TCP_WORKERS 8", defines)
+
+    def test_socket_budget_scales_and_respects_explicit_limit(self):
+        root = Path(__file__).resolve().parent
+        fixture = (root / "validate.yaml").read_text(encoding="utf-8")
+        fixture = fixture.replace("path: ../components", "path: " + (root.parent / "components").as_posix())
+        def generate(concurrency="", override=None):
+            config_text = fixture.replace("  host: 192.168.1.2\n", "  host: 192.168.1.2\n" + concurrency)
+            if override is not None:
+                config_text = config_text.replace("    type: esp-idf\n", f"    type: esp-idf\n    sdkconfig_options:\n      CONFIG_LWIP_MAX_SOCKETS: '{override}'\n")
+            with tempfile.TemporaryDirectory() as tmp:
+                config = Path(tmp) / "config.yaml"
+                config.write_text(config_text, encoding="utf-8")
+                result = subprocess.run([sys.executable, "-m", "esphome", "compile", "--only-generate", str(config)],
+                                        capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                sdkconfig = next(Path(tmp).rglob("sdkconfig.*.esphomeinternal")).read_text(encoding="utf-8")
+                match = re.search(r"(?m)^CONFIG_LWIP_MAX_SOCKETS=(\d+)$", sdkconfig)
+                self.assertIsNotNone(match)
+                return int(match.group(1)), result.stdout + result.stderr, sdkconfig
+        default, _, _ = generate()
+        maximum, _, maximum_sdkconfig = generate("  concurrency:\n    udp: 16\n    tcp: 8\n")
+        self.assertGreaterEqual(default, 18)
+        self.assertEqual(maximum - default, 30)
+        self.assertRegex(maximum_sdkconfig, r"(?m)^CONFIG_LWIP_MAX_ACTIVE_TCP=(?:[3-9]\d|\d{3,})$")
+        self.assertRegex(maximum_sdkconfig, r"(?m)^CONFIG_LWIP_MAX_UDP_PCBS=(?:[2-9]\d|\d{3,})$")
+        self.assertEqual(generate(override=60)[0], 60)
+        low, output, _ = generate(override=10)
+        self.assertEqual(low, 10)
+        self.assertIn("needs", output)
+
     def test_optional_publisher_key_and_rejects_malformed_key(self):
         root = Path(__file__).resolve().parent
         fixture = (root / "validate.yaml").read_text(encoding="utf-8")

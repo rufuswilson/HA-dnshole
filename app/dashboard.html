@@ -392,6 +392,8 @@
       const capacity = Number(node.capacity), size = Number(m && m.size);
       const newListPercent = !node.stale && node.list_status === 'obsolete' && m && node.fits != null &&
         Number.isFinite(capacity) && capacity > 0 && Number.isFinite(size) && size >= 0 ? 100 * size / capacity : null;
+      const capacityLabels = {dns_buffers:'DNS buffers could not be allocated; DNS is unavailable', tcp_queue:'TCP queue could not be allocated; DNS is unavailable', tcp_workers:'TCP workers could not all be allocated; DNS is unavailable', tcp_task:'TCP task could not be allocated; DNS is unavailable', dns_task:'DNS task could not be allocated; DNS is unavailable', udp_sockets:'UDP sockets could not be reserved; DNS is unavailable', tcp_sockets:'TCP socket capacity for DNS and reporting was insufficient at startup; DNS is unavailable'};
+      const capacityError = !node.stale && node.dns_capacity_error && node.dns_capacity_error !== 'none' ? (capacityLabels[node.dns_capacity_error] || ('Unknown DNS capacity error: ' + node.dns_capacity_error)) : null;
       const reasons = Array.isArray(node.update_prerequisites) ? node.update_prerequisites : [];
       const encryptedListPartition = !node.stale && (reasons.includes('list_partition_encrypted') ||
         (Array.isArray(node.partitions) && node.partitions.some(p => p.type === 1 && typeof p.name === 'string' && p.name.startsWith('dnshole') && p.encrypted === true)));
@@ -459,6 +461,10 @@
         warning.textContent = 'Encrypted partition detected'; warning.dataset.state = 'too-large';
         stateLabel.append(warning);
       } else stateLabel.append(listLine, firmwareLine);
+      if (capacityError) {
+        const warning = document.createElement('span'); warning.textContent = 'DNS capacity error'; warning.dataset.state = 'too-large'; warning.title = capacityError;
+        stateLabel.append(warning);
+      }
       row.append(stateLabel, componentHelp);
       const details = document.createElement('details');
       { details.dataset.node = node.node; details.open = expanded.has(node.node);
@@ -491,6 +497,10 @@
         const lastUpdated = document.createElement('div'); lastUpdated.textContent = 'List last updated: ' + (node.list_status === 'absent' ? 'absent' : installed);
         const partitionsLabel = document.createElement('p'); partitionsLabel.className = 'partition-label'; partitionsLabel.textContent = 'Partitions';
         details.append(summary);
+        if (capacityError) {
+          const capacityNote = document.createElement('p'); capacityNote.className = 'dns-capacity-note';
+          capacityNote.textContent = capacityError + (['udp_sockets', 'tcp_sockets'].includes(node.dns_capacity_error) ? '. Check the lwIP socket limit or lower DNS concurrency, then rebuild and reinstall the firmware.' : '. Lower concurrency settings, rebuild and reinstall the firmware.'); details.append(capacityNote);
+        }
         if (errorText) {
           const errorNote = document.createElement('p'); errorNote.className = 'prerequisite-note';
           errorNote.textContent = 'Last update failed: ' + errorText + '.'; details.append(errorNote);

@@ -53,6 +53,7 @@ void DNShole::loop() {
   uint32_t now = millis();
   if (published_ && now - last_publish_ < 1000) return;
   last_publish_ = now;
+  if (dns_capacity_error_.load()) status_set_warning("DNS capacity unavailable; check logs");
   if (!published_ && filtering_switch_) filtering_switch_->publish_state(filtering_enabled_.load());
   published_ = true;
   if (dns_status_) dns_status_->publish_state(listening_.load());
@@ -80,19 +81,10 @@ void DNShole::set_reporting(uint32_t host, uint16_t port) {
 }
 
 void DNShole::setup() {
-  void *memory = heap_caps_malloc(sizeof(NetworkBuffers), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (!memory) { ESP_LOGE(TAG, "Cannot allocate internal DNS buffers"); mark_failed(); return; }
-  network_ = new (memory) NetworkBuffers();
   list_mutex_ = xSemaphoreCreateMutex();
   if (!list_mutex_) { ESP_LOGE(TAG, "Cannot create list mutex"); mark_failed(); return; }
-  if (xTaskCreate(task_entry, "DNShole", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS) {
-    ESP_LOGE(TAG, "Could not create DNS task");
-    mark_failed();
-  }
-  if (xTaskCreate(watchdog_task_entry, "dnshole_watchdog", 4096, this, 3, nullptr) != pdPASS) {
-    ESP_LOGE(TAG, "Could not create DNS watchdog task");
-    mark_failed();
-  }
+  report_socket_mutex_ = xSemaphoreCreateMutex();
+  if (!report_socket_mutex_) { ESP_LOGE(TAG, "Cannot create report socket mutex"); mark_failed(); return; }
   if (report_host_) {
     const auto name = App.get_name();
     if (name.empty() || name.size() >= sizeof(report_name_)) {
@@ -100,13 +92,34 @@ void DNShole::setup() {
     } else {
       memcpy(report_name_, name.c_str(), name.size());
       report_name_[name.size()] = '\0';
-      if (xTaskCreate(report_task_entry, "dnshole_report", REPORT_STACK_BYTES, this, 1, nullptr) != pdPASS)
+      if (xTaskCreate(report_task_entry, "dnshole_report", REPORT_STACK_BYTES, this, 3, nullptr) != pdPASS)
         ESP_LOGE(TAG, "Could not create partition reporting task");
     }
   }
+  void *memory = heap_caps_malloc(sizeof(NetworkBuffers), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!memory) {
+    ESP_LOGE(TAG, "Cannot allocate %u bytes of internal DNS buffers (UDP slots %u, TCP workers %u; free %u, largest block %u). Lower dnshole.concurrency values and rebuild.",
+             static_cast<unsigned>(sizeof(NetworkBuffers)), static_cast<unsigned>(UDP_SLOTS),
+             static_cast<unsigned>(TCP_WORKERS),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+    dns_capacity_error_.store(1); report_requested_.store(true); mark_failed(); return;
+  }
+  network_ = new (memory) NetworkBuffers();
+  if (xTaskCreate(task_entry, "DNShole", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS) {
+    ESP_LOGE(TAG, "Could not allocate DNS task; DNS unavailable. Lower dnshole.concurrency values and rebuild.");
+    dns_capacity_error_.store(5); report_requested_.store(true);
+    mark_failed();
+  }
+  if (xTaskCreate(watchdog_task_entry, "dnshole_watchdog", 4096, this, 3, nullptr) != pdPASS) {
+    ESP_LOGE(TAG, "Could not create DNS watchdog task");
+    mark_failed();
+  }
 }
+
 void DNShole::dump_config() {
-  ESP_LOGCONFIG(TAG, "DNShole prototype: UDP and TCP port %u, bounded DNS packets", port_);
+  ESP_LOGCONFIG(TAG, "DNShole prototype: UDP and TCP port %u, UDP slots %u, TCP workers %u",
+                port_, static_cast<unsigned>(UDP_SLOTS), static_cast<unsigned>(TCP_WORKERS));
 }
 void DNShole::task_entry(void *arg) { static_cast<DNShole *>(arg)->run(); vTaskDelete(nullptr); }
 void DNShole::watchdog_task_entry(void *arg) { static_cast<DNShole *>(arg)->watchdog_loop(); vTaskDelete(nullptr); }
@@ -160,7 +173,9 @@ void DNShole::report_loop() {
       } else report_listening_ = true;
     }
     report_requested_.exchange(false);
+    xSemaphoreTake(report_socket_mutex_, portMAX_DELAY);
     bool sent = send_report();
+    xSemaphoreGive(report_socket_mutex_);
     if (!sent) ESP_LOGW(TAG, "Could not send partition report");
     TickType_t started = xTaskGetTickCount();
     bool healthy = sent && fd >= 0;
@@ -331,9 +346,12 @@ bool DNShole::send_report() {
     if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
     used += n;
   }
+  const char *capacity_errors[] = {"none", "dns_buffers", "tcp_queue", "tcp_workers", "tcp_task", "dns_task", "udp_sockets", "tcp_sockets"};
+  unsigned capacity_error = dns_capacity_error_.load();
   int n = snprintf(body + used, sizeof(body) - used,
-                   ",\"component_version\":\"%s\",\"list_installed_at\":%llu",
-                   COMPONENT_VERSION, static_cast<unsigned long long>(installed));
+                   ",\"component_version\":\"%s\",\"list_installed_at\":%llu,\"dns_capacity_error\":\"%s\"",
+                   COMPONENT_VERSION, static_cast<unsigned long long>(installed),
+                   capacity_error < 8 ? capacity_errors[capacity_error] : "unknown");
   if (n < 0 || static_cast<size_t>(n) >= sizeof(body) - used) return false;
   used += n;
   const struct { uint32_t bit; const char *name; } reasons[] = {
@@ -450,21 +468,15 @@ void DNShole::tcp_worker() {
   }
 }
 void DNShole::tcp_loop() {
-  tcp_queue_ = xQueueCreate(TCP_WORKERS, sizeof(int));
-  if (!tcp_queue_) { ESP_LOGE(TAG, "Cannot create TCP client queue"); return; }
-  unsigned workers = 0;
-  for (size_t i = 0; i < TCP_WORKERS; ++i) {
-    if (xTaskCreate(tcp_worker_entry, "dnshole_tcp_worker", TASK_STACK_BYTES, this, 2, nullptr) == pdPASS) ++workers;
-    else ESP_LOGE(TAG, "Could not create DNS TCP worker");
-  }
-  if (!workers) { ESP_LOGE(TAG, "No DNS TCP workers available"); return; }
+  tcp_heartbeat_.store(xTaskGetTickCount());
+  tcp_started_.store(true);
   for (;;) {
     tcp_heartbeat_.store(xTaskGetTickCount());
     int listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in local{}; local.sin_family = AF_INET; local.sin_port = htons(port_);
     local.sin_addr.s_addr = htonl(INADDR_ANY);
     if (listener < 0 || bind(listener, reinterpret_cast<sockaddr *>(&local), sizeof(local)) < 0 ||
-        listen(listener, 2) < 0) {
+        listen(listener, TCP_WORKERS) < 0) {
       if (listener >= 0) close(listener);
       ESP_LOGW(TAG, "Cannot listen for DNS over TCP; retrying");
       vTaskDelay(pdMS_TO_TICKS(5000));
@@ -562,40 +574,115 @@ void DNShole::run() {
   report_requested_.store(true);
   if (active_ >= 0) ESP_LOGI(TAG, "Validated %u domains (%u bytes)", (unsigned) stores_[active_].count(), (unsigned) stores_[active_].size());
   else ESP_LOGW(TAG, "No valid list; queries will be forwarded without filtering");
-  tcp_heartbeat_.store(xTaskGetTickCount());
-  tcp_started_.store(true);
-  if (xTaskCreate(tcp_task_entry, "dnshole_tcp", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS)
-    ESP_LOGE(TAG, "Could not create DNS TCP task");
-  int listener = -1;
+  // Reserve the UDP listener and one upstream socket per slot before starting DNS.
+  int listener = udp_socket();
+  auto &requests_ = network_->requests;
+  auto release_udp_sockets = [&]() {
+    if (listener >= 0) { close(listener); listener = -1; }
+    for (auto &request : requests_) {
+      if (request.fd >= 0) close(request.fd);
+      request.fd = -1;
+      request.active = false;
+    }
+  };
+  size_t sockets_reserved = 0;
+  if (listener >= 0) {
+    for (auto &request : requests_) {
+      request.fd = udp_socket();
+      if (request.fd < 0) break;
+      ++sockets_reserved;
+    }
+  }
+  if (listener < 0 || sockets_reserved != UDP_SLOTS) {
+    ESP_LOGE(TAG, "Cannot reserve DNS UDP sockets (%u of %u upstream sockets); DNS unavailable. Check lwIP socket capacity or lower dnshole.concurrency.udp and rebuild.",
+             static_cast<unsigned>(sockets_reserved), static_cast<unsigned>(UDP_SLOTS));
+    release_udp_sockets();
+    dns_capacity_error_.store(6); report_requested_.store(true);
+    return;
+  }
+  // Do not start either listener until every configured TCP worker exists.
+  tcp_queue_ = xQueueCreate(TCP_WORKERS, sizeof(int));
+  if (!tcp_queue_) {
+    ESP_LOGE(TAG, "Cannot allocate DNS TCP queue; DNS unavailable. Lower dnshole.concurrency.tcp and rebuild.");
+    release_udp_sockets();
+    dns_capacity_error_.store(2); report_requested_.store(true);
+    return;
+  }
+  TaskHandle_t workers[TCP_WORKERS]{};
+  size_t started = 0;
+  for (; started < TCP_WORKERS; ++started) {
+    if (xTaskCreate(tcp_worker_entry, "dnshole_tcp_worker", TASK_STACK_BYTES, this, 2, &workers[started]) != pdPASS) break;
+  }
+  if (started != TCP_WORKERS) {
+    ESP_LOGE(TAG, "Could not allocate DNS TCP worker %u of %u; DNS unavailable. Lower dnshole.concurrency.tcp and rebuild.",
+             static_cast<unsigned>(started + 1), static_cast<unsigned>(TCP_WORKERS));
+    for (size_t i = 0; i < started; ++i) vTaskDelete(workers[i]);
+    vQueueDelete(tcp_queue_); tcp_queue_ = nullptr;
+    release_udp_sockets();
+    dns_capacity_error_.store(3); report_requested_.store(true);
+    return;
+  }
+  // Probe peak TCP descriptors while UDP slots and worker stacks are allocated:
+  // listener, active clients, queued clients, worker upstreams, one transient
+  // accepted client, and one outgoing report. Reporting cannot compete while probing.
+  constexpr size_t TCP_PROBE_COUNT = 3 * TCP_WORKERS + 3;
+  int tcp_probe[TCP_PROBE_COUNT];
+  size_t probed = 0;
+  xSemaphoreTake(report_socket_mutex_, portMAX_DELAY);
+  for (; probed < TCP_PROBE_COUNT; ++probed) {
+    tcp_probe[probed] = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (tcp_probe[probed] < 0) break;
+  }
+  for (size_t i = 0; i < probed; ++i) close(tcp_probe[i]);
+  xSemaphoreGive(report_socket_mutex_);
+  if (probed != TCP_PROBE_COUNT) {
+    ESP_LOGE(TAG, "Cannot allocate expected DNS and reporting TCP sockets (%u of %u); DNS unavailable. Increase lwIP socket capacity or lower dnshole.concurrency.tcp and rebuild.",
+             static_cast<unsigned>(probed), static_cast<unsigned>(TCP_PROBE_COUNT));
+    for (size_t i = 0; i < started; ++i) vTaskDelete(workers[i]);
+    vQueueDelete(tcp_queue_); tcp_queue_ = nullptr;
+    release_udp_sockets();
+    dns_capacity_error_.store(7); report_requested_.store(true);
+    return;
+  }
+  if (xTaskCreate(tcp_task_entry, "dnshole_tcp", TASK_STACK_BYTES, this, 2, nullptr) != pdPASS) {
+    ESP_LOGE(TAG, "Could not allocate DNS TCP task; DNS unavailable. Lower dnshole.concurrency values and rebuild.");
+    for (size_t i = 0; i < started; ++i) vTaskDelete(workers[i]);
+    vQueueDelete(tcp_queue_); tcp_queue_ = nullptr;
+    release_udp_sockets();
+    dns_capacity_error_.store(4); report_requested_.store(true);
+    return;
+  }
   auto try_next_upstream = [&](UdpRequest &request) {
     while (request.next_upstream < upstream_count_) {
-      request.fd = udp_socket();
+      // Discard late datagrams before reusing this reserved socket.
+      uint8_t discarded[MAX_DNS_PACKET + 1];
+      for (unsigned i = 0; i < 32 && recv(request.fd, discarded, sizeof(discarded), 0) >= 0; ++i) {}
       sockaddr_in remote{}; remote.sin_family = AF_INET; remote.sin_port = htons(53);
       remote.sin_addr.s_addr = htonl(upstream_[request.next_upstream++]);
       if (request.fd >= 0 && connect(request.fd, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) == 0 &&
           send(request.fd, request.query, request.query_len, 0) == static_cast<int>(request.query_len)) {
         request.started = xTaskGetTickCount();
+        request.active = true;
         return true;
       }
-      if (request.fd >= 0) close(request.fd);
-      request.fd = -1;
     }
+    request.active = false;
     return false;
   };
   auto send_failure = [&](UdpRequest &request) {
+    request.query[0] = request.client_id[0]; request.query[1] = request.client_id[1];
     size_t length = local_response(request.query, request.parsed, 2);
     sendto(listener, request.query, length, 0, reinterpret_cast<sockaddr *>(&request.client), request.client_len);
   };
   udp_heartbeat_.store(xTaskGetTickCount());
   udp_started_.store(true);
-  auto &requests_ = network_->requests;
   auto &query_ = network_->query;
   auto &response_ = network_->response;
   auto &domain_ = network_->domain;
   for (;;) {
     udp_heartbeat_.store(xTaskGetTickCount());
-    if (listener < 0) {
-      listener = udp_socket();
+    if (!listening_.load()) {
+      if (listener < 0) listener = udp_socket();
       sockaddr_in local{}; local.sin_family = AF_INET; local.sin_port = htons(port_); local.sin_addr.s_addr = htonl(INADDR_ANY);
       if (listener < 0 || bind(listener, reinterpret_cast<sockaddr *>(&local), sizeof(local)) < 0) {
         if (listener >= 0) close(listener);
@@ -608,7 +695,7 @@ void DNShole::run() {
     int n = recvfrom(listener, query_, sizeof(query_), 0, reinterpret_cast<sockaddr *>(&client), &client_len);
     if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
       close(listener); listener = -1; listening_.store(false);
-      for (auto &request : requests_) { if (request.fd >= 0) close(request.fd); request.fd = -1; }
+      for (auto &request : requests_) request.active = false;
       continue;
     }
     if (n > 0) {
@@ -641,7 +728,7 @@ void DNShole::run() {
               sendto(listener, response_, cached_len, 0, reinterpret_cast<sockaddr *>(&client), client_len);
             } else {
               UdpRequest *free = nullptr;
-              for (auto &request : requests_) if (request.fd < 0) { free = &request; break; }
+              for (auto &request : requests_) if (!request.active) { free = &request; break; }
               if (!free) {
                 size_t length = local_response(query_, parsed, 2);
                 sendto(listener, query_, length, 0, reinterpret_cast<sockaddr *>(&client), client_len);
@@ -649,6 +736,10 @@ void DNShole::run() {
                 free->client = client; free->client_len = client_len;
                 free->query_len = query_len; free->parsed = parsed; free->next_upstream = 0;
                 memcpy(free->query, query_, query_len);
+                free->client_id[0] = query_[0]; free->client_id[1] = query_[1];
+                const uint32_t transaction_id = esp_random();
+                free->query[0] = static_cast<uint8_t>(transaction_id >> 8);
+                free->query[1] = static_cast<uint8_t>(transaction_id);
                 if (!try_next_upstream(*free)) send_failure(*free);
               }
             }
@@ -657,14 +748,16 @@ void DNShole::run() {
       }
     }
     for (auto &request : requests_) {
-      if (request.fd < 0) continue;
+      if (!request.active) continue;
       int received = recv(request.fd, response_, sizeof(response_), 0);
       bool complete = received >= 0 && matches_response(response_, static_cast<size_t>(received), request.query, request.parsed);
       bool expired = (xTaskGetTickCount() - request.started) >= pdMS_TO_TICKS(TIMEOUT_MS);
       bool failed = received < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
       if (complete || expired || failed) {
-        close(request.fd); request.fd = -1;
+        request.active = false;
         if (complete) {
+          request.query[0] = response_[0] = request.client_id[0];
+          request.query[1] = response_[1] = request.client_id[1];
           cache_insert(this, request.query, request.query_len, request.parsed, response_, static_cast<size_t>(received));
           sendto(listener, response_, received, 0, reinterpret_cast<sockaddr *>(&request.client), request.client_len);
         } else if (!try_next_upstream(request)) send_failure(request);
