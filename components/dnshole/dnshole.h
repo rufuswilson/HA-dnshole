@@ -21,7 +21,7 @@
 #include <cstring>
 
 namespace esphome { namespace DNShole {
-static constexpr char COMPONENT_VERSION[] = "0.2.2";
+static constexpr char COMPONENT_VERSION[] = "0.2.3";
 class DNShole;
 class FilteringSwitch : public switch_::Switch {
  public:
@@ -100,6 +100,7 @@ class DNShole : public Component {
   const esp_partition_t *slots_[2]{};
   uint32_t slot_base_[2]{}, slot_size_[2]{};
   SemaphoreHandle_t list_mutex_{nullptr};
+  SemaphoreHandle_t report_socket_mutex_{nullptr};
   SemaphoreHandle_t cache_mutex_{nullptr};
   DnsCache dns_cache_{};
   int active_{-1};
@@ -107,8 +108,9 @@ class DNShole : public Component {
   std::atomic<bool> listening_{false};
   std::atomic<uint32_t> udp_heartbeat_{0}, tcp_heartbeat_{0};
   std::atomic<bool> udp_started_{false}, tcp_started_{false};
-  std::atomic<bool> tcp_busy_[2]{};
-  std::atomic<uint32_t> tcp_busy_since_[2]{};
+  std::atomic<unsigned> dns_capacity_error_{0};
+  std::atomic<bool> tcp_busy_[DNSHOLE_TCP_WORKERS]{};
+  std::atomic<uint32_t> tcp_busy_since_[DNSHOLE_TCP_WORKERS]{};
   std::atomic<bool> filtering_enabled_{true};
   std::atomic<uint32_t> queries_{0}, blocked_{0};
   binary_sensor::BinarySensor *dns_status_{nullptr}, *filtering_status_{nullptr};
@@ -146,10 +148,12 @@ class DNShole : public Component {
   std::atomic<bool> report_requested_{false};
   char report_token_[33]{};
   char report_name_[33]{};
-  static constexpr size_t UDP_SLOTS = 4;
-  static constexpr size_t TCP_WORKERS = 2;
+  static constexpr size_t UDP_SLOTS = DNSHOLE_UDP_SLOTS;
+  static constexpr size_t TCP_WORKERS = DNSHOLE_TCP_WORKERS;
   struct UdpRequest {
     int fd{-1};
+    bool active{false};
+    uint8_t client_id[2]{};
     sockaddr_in client{};
     socklen_t client_len{0};
     uint8_t query[MAX_DNS_PACKET + 1]{};

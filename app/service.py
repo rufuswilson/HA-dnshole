@@ -30,7 +30,7 @@ HISTORY_LIMIT = 50
 RETAIN_RECENT = 5
 BLOB_GRACE_SECONDS = 7 * 24 * 3600
 # Keep in sync with COMPONENT_VERSION in components/dnshole/dnshole.h.
-LATEST_COMPONENT_VERSION = "0.2.2"
+LATEST_COMPONENT_VERSION = "0.2.3"
 
 
 def retry_delay(failures, base=60, cap=3600):
@@ -450,10 +450,13 @@ class Generator:
             pass
 
     def record_node(self, report, peer=None, persist=True):
-        if not isinstance(report, dict) or not {"report_version", "node", "partitions", "dns_port", "firmware", "list_sha256", "update_state", "update_error", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites"} <= set(report) or set(report) - {"report_version", "node", "partitions", "refresh_port", "refresh_token", "can_update", "can_test_detail", "list_sha256", "update_state", "update_error", "update_progress", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites"}:
+        if not isinstance(report, dict) or not {"report_version", "node", "partitions", "dns_port", "firmware", "list_sha256", "update_state", "update_error", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites"} <= set(report) or set(report) - {"report_version", "node", "partitions", "refresh_port", "refresh_token", "can_update", "can_test_detail", "list_sha256", "update_state", "update_error", "update_progress", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites", "dns_capacity_error"}:
             raise ValueError("invalid node report")
         if type(report["report_version"]) is not int or report["report_version"] != 1:
             raise ValueError("unsupported node report version")
+        capacity_error = report.get("dns_capacity_error")
+        if capacity_error is not None and (not isinstance(capacity_error, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", capacity_error)):
+            raise ValueError("invalid DNS capacity error")
         prerequisites = report["update_prerequisites"]
         if (not isinstance(prerequisites, list) or len(prerequisites) > 8 or
                 any(not isinstance(reason, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", reason) for reason in prerequisites) or
@@ -560,7 +563,7 @@ class Generator:
                                 "list_sha256": digest, "update_state": update_state, "update_error": update_error, "update_progress": progress, "firmware": firmware,
                                 "list_storage": list_storage, "component_version": component_version,
                                 "list_installed_at": installed or None, "list_slot_capacity": slot_capacity,
-                                "update_prerequisites": list(prerequisites)}
+                                "update_prerequisites": list(prerequisites), "dns_capacity_error": capacity_error}
             if persist:
                 self.saved_nodes[node] = {"report": report, "peer": str(address) if address else None,
                                           "last_seen": self.nodes[node]["last_seen"]}
@@ -598,8 +601,8 @@ class Generator:
                 node["likely_offline"] = False
             dns_endpoint = node.pop("dns_endpoint")
             node["last_ip"] = dns_endpoint[0] if dns_endpoint else None
-            node["can_test"] = bool(dns_endpoint) and not node["stale"]
-            node["can_test_detail"] = node["can_test_detail"] and bool(node["refresh_endpoint"]) and not node["stale"]
+            node["can_test"] = bool(dns_endpoint) and not node["stale"] and node["dns_capacity_error"] in (None, "none")
+            node["can_test_detail"] = node["can_test_detail"] and bool(node["refresh_endpoint"]) and not node["stale"] and node["dns_capacity_error"] in (None, "none")
             if node["stale"]:
                 node["update_state"] = None
                 node["update_error"] = None

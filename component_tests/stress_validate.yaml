@@ -1,0 +1,51 @@
+esphome:
+  name: dnshole-stress-test
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+wifi:
+  ssid: test-network
+  password: test-password
+api:
+  reboot_timeout: 0s
+external_components:
+  - source:
+      type: local
+      path: ../components
+    components: [dnshole_stress]
+dnshole_stress:
+  target: 192.168.1.2
+  domain: ads.example.com
+  run:
+    name: Run DNS stress test
+  status:
+    name: Stress test status
+  attempted:
+    name: DNS attempts
+  sent:
+    name: DNS sent
+  send_errors:
+    name: DNS send errors
+  window_full:
+    name: DNS tester window full
+  responses:
+    name: DNS responses
+  timeouts:
+    name: DNS timeouts
+  cancelled:
+    name: DNS cancelled
+  unmatched:
+    name: DNS unmatched
+  nxdomain:
+    name: DNS NXDOMAIN
+  servfail:
+    name: DNS SERVFAIL
+  other_rcode:
+    name: DNS other error responses
+  truncated:
+    name: DNS truncated responses
+  latency_mean:
+    name: DNS mean latency
+  latency_max:
+    name: DNS maximum latency

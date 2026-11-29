@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.4
+
+- Make UDP upstream query slots and TCP worker counts configurable in the ESPHome component, with automatic ESPHome socket budgeting, startup UDP socket reservation, a TCP and reporting socket capacity check, and diagnostics for allocation failures (component 0.2.3).
+- Show DNS capacity errors on the dashboard when a device can report them. Update the dashboard before installing the new component firmware.
+- Add a separate experimental ESPHome stress-testing component for generating bounded UDP DNS traffic from another ESP32.
+
 ## 0.7.3
 
 - Require a valid sequence and a correctly formatted signature in all manifests, including when a device has no publisher key configured. The app verifies saved manifests and does not restore unsigned publications; a missing publisher key must be restored from backup if a manifest exists.

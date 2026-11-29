@@ -175,6 +175,24 @@ vm.runInNewContext(script, context);
       assert.equal(state.children[1].textContent, 'Firmware: obsolete');
     }
   }
+  data.nodes[1].dns_capacity_error = 'dns_buffers';
+  await button.listeners.click();
+  let capacityNode = elements.get('nodes').children[1];
+  assert.equal(capacityNode.children[2].children.at(-1).textContent, 'DNS capacity error');
+  assert.match(capacityNode.children[4].children.find(child => child.className === 'dns-capacity-note').textContent, /DNS buffers could not be allocated/);
+  data.nodes[1].dns_capacity_error = 'udp_sockets';
+  await button.listeners.click();
+  capacityNode = elements.get('nodes').children[1];
+  assert.match(capacityNode.children[4].children.find(child => child.className === 'dns-capacity-note').textContent, /lwIP socket limit/);
+  data.nodes[1].dns_capacity_error = 'tcp_sockets';
+  await button.listeners.click();
+  capacityNode = elements.get('nodes').children[1];
+  assert.match(capacityNode.children[4].children.find(child => child.className === 'dns-capacity-note').textContent, /TCP socket capacity/);
+  data.nodes[1].stale = true;
+  await button.listeners.click();
+  capacityNode = elements.get('nodes').children[1];
+  assert.equal(capacityNode.children[4].children.some(child => child.className === 'dns-capacity-note'), false);
+  data.nodes[1].stale = false; delete data.nodes[1].dns_capacity_error;
   data.nodes[1].update_prerequisites = ['list_partition_encrypted'];
   data.nodes[1].can_refresh = true; data.nodes[1].can_update = false;
   await button.listeners.click();

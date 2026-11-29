@@ -79,3 +79,5 @@ For `example.com` and `ads.example.com`, the blocked name section in hexadecimal
 ```
 
 The first entry is `com.example`; the second reuses 11 bytes and adds `.ads`.
+
+Device reports may include `dns_capacity_error`: `none`, `dns_buffers`, `tcp_queue`, `tcp_workers`, `tcp_task`, `dns_task`, `udp_sockets`, or `tcp_sockets`. A failure indicates that configured DNS capacity could not be allocated at startup and neither DNS listener was started. Reports without this optional field have unknown capacity status. Reporting itself requires available memory and network access, so a device may be unable to report an allocation failure.

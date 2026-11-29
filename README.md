@@ -4,6 +4,8 @@ DNShole generates blocklists in Home Assistant and distributes them to an ESPHom
 
 Install [DNShole Dashboard](app/README.md) by adding `https://github.com/rufuswilson/HA-DNShole` as a Home Assistant app repository. See [Configure and run](#configure-and-run) for setup instructions.
 
+For testing on a separate ESP32, the experimental [DNShole stress tester](components/dnshole_stress/README.md) is an independently selectable ESPHome component. It does not require a separate Home Assistant app.
+
 The project code is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). It permits use, modification, and redistribution for permitted noncommercial purposes, subject to its terms. The license also permits use by certain nonprofit, educational, and government organizations. Third-party materials and blocklists have their own terms.
 
 Required Notice: Copyright (c) DNShole contributors.
@@ -221,6 +223,9 @@ dnshole:
     update: 8080
     reporting: 8080
     refresh: 5354
+  concurrency:        # Optional; defaults shown.
+    udp: 4
+    tcp: 2
   entities:
     status_dns: DNS UDP Listener Running
     status_filtering: DNS Blocking Operational
