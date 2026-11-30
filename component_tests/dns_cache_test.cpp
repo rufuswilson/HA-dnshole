@@ -1,4 +1,5 @@
 #include "../components/dnshole/dns_cache.h"
+#include "../components/dnshole/psram_recovery.h"
 #include <cassert>
 #include <cstring>
 #include <cstdlib>
@@ -18,6 +19,11 @@ static void *allocate(size_t size, void *context) {
 }
 
 int main() {
+  assert(psram_recovery_worth_trying(100, 60, 120, 10));  // Fragmented free space.
+  assert(psram_recovery_worth_trying(100, 60, 70, 30));   // Cache release may make room.
+  assert(!psram_recovery_worth_trying(100, 100, 120, 10));
+  assert(!psram_recovery_worth_trying(100, 60, 69, 30));
+  assert(!psram_recovery_worth_trying(100, 60, 120, 0));
   const size_t entry = DnsCache::bytes_per_entry();
   // The budget reserves 2.8 times the list size, rounding upward in bytes.
   assert(DnsCache::target_for_space(2800 + 30 * entry, 1000) == 30);
@@ -30,6 +36,7 @@ int main() {
   assert((fallback.attempts == std::vector<size_t>{64 * entry, 32 * entry, 16 * entry}));
   Allocation failed{0}; DnsCache disabled;
   assert(!disabled.initialize(allocate, &failed, 20) && disabled.capacity() == 0);
+  assert(disabled.detach() == nullptr && disabled.capacity() == 0);
   assert((failed.attempts == std::vector<size_t>{20 * entry, 16 * entry}));
   Allocation below_min{entry * 15}; DnsCache too_small;
   assert(!too_small.initialize(allocate, &below_min, 15) && below_min.attempts.empty());
@@ -86,5 +93,12 @@ int main() {
   assert(cache.lookup(q.data(), q.size(), parsed, 201, out, len));
   q[q.size() - 1] = 4; q.insert(q.end(), {0,1,0,0});
   assert(parse_query(q.data(), q.size(), domain, sizeof(domain), parsed));
+  assert(!cache.lookup(q.data(), q.size(), parsed, 201, out, len));
+  void *memory = cache.detach();
+  assert(memory == storage.memory && cache.capacity() == 0);
+  assert(cache.detach() == nullptr);
+  assert(!cache.lookup(q.data(), q.size(), parsed, 201, out, len));
+  free(memory); storage.memory = nullptr;
+  assert(cache.initialize(allocate, &storage, 16) && cache.capacity() == 16);
   assert(!cache.lookup(q.data(), q.size(), parsed, 201, out, len));
 }

@@ -9,7 +9,7 @@ DNShole requires Home Assistant OS or a supervised installation, and an ESP32 co
 3. Under **Lists & allowlist**, select a source or enter custom domains to block, then choose **Save and refresh**. All presets are initially off.
 4. Configure your ESPHome device with the DNShole component and an address and port it can reach for the app. Copy the publisher public key from **Publication details** into ESPHome's `secrets.yaml`, and configure the component to use it.
 
-See the [project setup guide and ESPHome examples](https://github.com/rufuswilson/HA-DNShole#configure-and-run) for the full procedure, board-specific configuration, and partition sizing. The published list must fit each of the device's two list slots; a single dedicated partition is divided into two slots. The project is experimental; keep an independent DNS resolver available.
+See the [project setup guide and ESPHome examples](https://github.com/rufuswilson/HA-DNShole#configure-and-run) for the full procedure, board-specific configuration, and partition sizing. The published list must fit the dedicated list partition. If both old and new lists fit in separate half-partition slots, the previous flash copy is retained; otherwise the update overwrites flash in place. The project is experimental; keep an independent DNS resolver available.
 
 ## App configuration
 
@@ -36,7 +36,7 @@ The app creates a signing key and sequence for authenticated updates. Configure 
 | --- | --- |
 | DNS filtering | ESPHome nodes block listed domains and their subdomains; allowlist entries take precedence. |
 | Blocklist management | Select HaGeZi presets, add required or optional custom sources, and manage custom blocked and allowed domains in the dashboard. |
-| List updates | Automatically or manually refresh and publish lists; nodes poll for updates and can be prompted to check. Two flash slots retain a previous list for recovery. |
+| List updates | Automatically or manually refresh and publish lists; nodes poll for updates and can be prompted to check. Two flash slots retain a previous list for recovery when both lists fit. |
 | Update verification | Nodes validate list format and SHA-256; an optional publisher key enables signed manifest verification and replay protection. |
 | DNS forwarding | UDP and TCP over IPv4, A and AAAA queries, and ordered failover across up to four IPv4 upstream resolvers. |
 | Monitoring and diagnostics | View device list status and partition capacity, test DNS queries, and expose optional ESPHome status, counters and filtering controls to Home Assistant. |

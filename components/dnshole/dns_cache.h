@@ -17,7 +17,7 @@ class DnsCache {
     return count > TARGET_ENTRIES ? TARGET_ENTRIES : static_cast<size_t>(count);
   }
   using Allocator = void *(*)(size_t, void *);
-  // The caller owns the allocation for the cache's lifetime.
+  // The caller owns the allocation and releases it after detach().
   bool initialize(Allocator allocate, void *context, size_t target = TARGET_ENTRIES) {
     if (entries_ || !allocate || target < MIN_ENTRIES) return false;
     if (target > TARGET_ENTRIES) target = TARGET_ENTRIES;
@@ -35,6 +35,12 @@ class DnsCache {
     return false;
   }
   size_t capacity() const { return capacity_; }
+  // Callers must exclude lookups and inserts before detaching the allocation.
+  void *detach() {
+    void *memory = entries_;
+    entries_ = nullptr; capacity_ = 0; next_ = 0;
+    return memory;
+  }
   static size_t bytes_per_entry() { return sizeof(Entry); }
   bool lookup(const uint8_t *query, size_t query_len, const DnsQuery &parsed,
               uint64_t now, uint8_t *out, size_t &out_len) {

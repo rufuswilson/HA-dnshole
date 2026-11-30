@@ -30,7 +30,7 @@ HISTORY_LIMIT = 50
 RETAIN_RECENT = 5
 BLOB_GRACE_SECONDS = 7 * 24 * 3600
 # Keep in sync with COMPONENT_VERSION in components/dnshole/dnshole.h.
-LATEST_COMPONENT_VERSION = "0.2.3"
+LATEST_COMPONENT_VERSION = "0.2.4"
 
 
 def retry_delay(failures, base=60, cap=3600):
@@ -450,8 +450,31 @@ class Generator:
             pass
 
     def record_node(self, report, peer=None, persist=True):
-        if not isinstance(report, dict) or not {"report_version", "node", "partitions", "dns_port", "firmware", "list_sha256", "update_state", "update_error", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites"} <= set(report) or set(report) - {"report_version", "node", "partitions", "refresh_port", "refresh_token", "can_update", "can_test_detail", "list_sha256", "update_state", "update_error", "update_progress", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites", "dns_capacity_error"}:
+        if not isinstance(report, dict) or not {"report_version", "node", "partitions", "dns_port", "firmware", "list_sha256", "update_state", "update_error", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites"} <= set(report) or set(report) - {"report_version", "node", "partitions", "refresh_port", "refresh_token", "can_update", "can_test_detail", "list_sha256", "update_state", "update_error", "update_progress", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites", "dns_capacity_error", "psram_largest_free_block", "list_update_mode", "list_psram", "list_flash_space", "psram_space"}:
             raise ValueError("invalid node report")
+        psram_space = report.get("psram_space")
+        if psram_space is not None:
+            fields = {"capacity", "used", "free", "list", "largest_free"}
+            if (not isinstance(psram_space, dict) or not fields <= set(psram_space) or set(psram_space) - fields - {"copies"} or
+                    any(type(psram_space[k]) is not int or not 0 <= psram_space[k] <= 0xffffffff for k in fields) or
+                    ("copies" in psram_space and (type(psram_space["copies"]) is not int or not 0 <= psram_space["copies"] <= 4)) or
+                    psram_space["used"] + psram_space["free"] != psram_space["capacity"] or
+                    psram_space["list"] > psram_space["capacity"] or psram_space["largest_free"] > psram_space["free"]):
+                raise ValueError("invalid PSRAM space")
+            psram_space = dict(psram_space)
+        list_psram = report.get("list_psram")
+        if list_psram is not None:
+            if (not isinstance(list_psram, dict) or set(list_psram) != {"size", "capacity"} or
+                    any(type(list_psram[k]) is not int or not 0 <= list_psram[k] <= 0xffffffff for k in ("size", "capacity")) or
+                    list_psram["size"] > list_psram["capacity"]):
+                raise ValueError("invalid list PSRAM usage")
+            list_psram = dict(list_psram)
+        update_mode = report.get("list_update_mode")
+        if update_mode is not None and (type(update_mode) is not int or not 0 <= update_mode <= 6):
+            raise ValueError("invalid list update mode")
+        psram = report.get("psram_largest_free_block")
+        if psram is not None and (type(psram) is not int or not 0 <= psram <= 0xffffffff):
+            raise ValueError("invalid PSRAM capacity")
         if type(report["report_version"]) is not int or report["report_version"] != 1:
             raise ValueError("unsupported node report version")
         capacity_error = report.get("dns_capacity_error")
@@ -530,8 +553,18 @@ class Generator:
             names.add(name)
         slot_capacity = report["list_slot_capacity"]
         list_partitions = [p for p in clean if p["type"] == 1 and p["name"].startswith("dnshole")]
+        flash_space = report.get("list_flash_space")
+        if flash_space is not None:
+            fields = {"capacity", "reserved", "reclaimable", "copies"}
+            if (not isinstance(flash_space, dict) or set(flash_space) != fields or
+                    any(type(flash_space[k]) is not int or not 0 <= flash_space[k] <= 0xffffffff for k in fields) or
+                    len(list_partitions) != 1 or flash_space["capacity"] != slot_capacity or
+                    flash_space["reserved"] + flash_space["reclaimable"] != flash_space["capacity"] or
+                    flash_space["copies"] > 2 or not flash_space["capacity"]):
+                raise ValueError("invalid flash space")
+            flash_space = dict(flash_space)
         if (type(slot_capacity) is not int or not 0 <= slot_capacity <= 0xffffffff or
-            (slot_capacity and (len(list_partitions) != 1 or slot_capacity > list_partitions[0]["size"] // 2))):
+            (slot_capacity and (len(list_partitions) != 1 or slot_capacity > list_partitions[0]["size"]))):
             raise ValueError("invalid list slot capacity")
         firmware = report.get("firmware")
         if firmware is not None:
@@ -563,7 +596,9 @@ class Generator:
                                 "list_sha256": digest, "update_state": update_state, "update_error": update_error, "update_progress": progress, "firmware": firmware,
                                 "list_storage": list_storage, "component_version": component_version,
                                 "list_installed_at": installed or None, "list_slot_capacity": slot_capacity,
-                                "update_prerequisites": list(prerequisites), "dns_capacity_error": capacity_error}
+                                "update_prerequisites": list(prerequisites), "dns_capacity_error": capacity_error,
+                                "psram_largest_free_block": psram, "list_update_mode": update_mode, "list_psram": list_psram,
+                                "list_flash_space": flash_space, "psram_space": psram_space}
             if persist:
                 self.saved_nodes[node] = {"report": report, "peer": str(address) if address else None,
                                           "last_seen": self.nodes[node]["last_seen"]}

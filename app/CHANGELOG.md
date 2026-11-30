@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.5
+
+- Allow lists to use the full erase-aligned partition, up to the format limit. When old and new lists cannot fit in separate half-partition slots, updates overwrite flash in place: a failed or interrupted update can leave no persistent list.
+- Show flash reservation and reclaimable space, PSRAM usage and list-cache details, and the most recent update mode in device reports and dashboard details.
+- Improve PSRAM allocation recovery for list caches. Update the dashboard before installing component 0.2.4 so it can accept the new report fields.
+
 ## 0.7.4
 
 - Make UDP upstream query slots and TCP worker counts configurable in the ESPHome component, with automatic ESPHome socket budgeting, startup UDP socket reservation, a TCP and reporting socket capacity check, and diagnostics for allocation failures (component 0.2.3).
