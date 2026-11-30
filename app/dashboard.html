@@ -156,8 +156,9 @@
     .source { display:flex; gap:12px; align-items:center; padding:16px 20px; }
     .source + .source { border-top:1px solid var(--line); }
     .source-dot { flex:none; width:9px; height:9px; background:var(--good); border-radius:50%; }
-    .source[data-state="error"] .source-dot { background:var(--bad); }
-    .source[data-state="omitted"] .source-dot { background:var(--warn); }
+    .source[data-state="error"] .source-dot, .source[data-state="pending"] .source-dot { background:var(--bad); }
+    .source[data-state="omitted"] .source-dot, .source[data-state="processing"] .source-dot { background:var(--warn); }
+    .source[data-state="processing"] .source-detail { color:var(--warn); }
     .source-name { font-weight:650; overflow-wrap:anywhere; }
     .source-detail { margin-left:auto; color:var(--muted); font-size:13px; text-align:right; overflow-wrap:anywhere; }
     .empty { color:var(--muted); padding:24px 20px; margin:0; }
@@ -593,7 +594,7 @@
       const dot = document.createElement('span'); dot.className = 'source-dot'; dot.setAttribute('aria-hidden','true');
       const name = document.createElement('span'); name.className = 'source-name'; name.textContent = source.name;
       const detail = document.createElement('span'); detail.className = 'source-detail';
-      detail.textContent = source.state === 'ok' ? Number(source.count).toLocaleString() + ' new domains' : (source.state === 'omitted' ? 'Omitted: ' : 'Failed: ') + (source.detail || 'Unknown error');
+      detail.textContent = source.state === 'ok' ? Number(source.count).toLocaleString() + ' new domains' : source.state === 'pending' ? 'Waiting' : source.state === 'processing' ? 'Processing…' : (source.state === 'omitted' ? 'Omitted: ' : 'Failed: ') + (source.detail || 'Unknown error');
       row.append(dot,name,detail); list.append(row);
     }
     updateButton();

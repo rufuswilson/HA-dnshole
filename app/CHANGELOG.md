@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.6
+
+- Show waiting and processing states for each source during a list refresh, and retain completed and failed source results if the refresh stops.
+
 ## 0.7.5
 
 - Allow lists to use the full erase-aligned partition, up to the format limit. When old and new lists cannot fit in separate half-partition slots, updates overwrite flash in place: a failed or interrupted update can leave no persistent list.

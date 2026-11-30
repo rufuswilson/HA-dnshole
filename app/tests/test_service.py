@@ -1020,6 +1020,27 @@ class ContractTests(unittest.TestCase):
             self.assertIn("hagezi: Threat Intelligence: Mini", g.error)
             self.assertEqual(g.manifest, original)
 
+    def test_source_results_track_progress_and_failure(self):
+        config = {"advertised_url": "http://192.168.1.2:8080", "sources": [
+            {"url": "https://example.com/one", "required": True},
+            {"url": "https://example.com/two", "required": True},
+            {"url": "https://example.com/three", "required": True},
+        ]}
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator(config, tmp)
+            snapshots = []
+            def fetch_source(*args):
+                snapshots.append([dict(result) for result in g.source_results])
+                if len(snapshots) == 2:
+                    raise OSError("unavailable")
+                return [f"d{i}.example.com" for i in range(10000)]
+            with patch.object(service, "fetch", side_effect=fetch_source):
+                self.assertFalse(g.refresh())
+            self.assertEqual([r["state"] for r in snapshots[0]], ["processing", "pending", "pending"])
+            self.assertEqual([r["state"] for r in snapshots[1]], ["ok", "processing", "pending"])
+            self.assertEqual(snapshots[1][0]["count"], 10000)
+            self.assertEqual([r["state"] for r in g.source_results], ["ok", "error", "pending"])
+
     def test_catalog_dashboard_options(self):
         for definition in CATALOGS.values():
             self.assertEqual(set(definition["lists"]) | set(definition["groups"]), set(definition["display"]))
