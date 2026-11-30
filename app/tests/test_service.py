@@ -492,7 +492,9 @@ class ContractTests(unittest.TestCase):
             self.assertTrue(g.node_status()[0]["fits"])
             g.manifest = {"size": 4097}
             self.assertFalse(g.node_status()[0]["fits"])
-            for invalid in (-1, True, 4097, 8193):
+            g.record_node({**split, "list_slot_capacity": 8192})
+            self.assertTrue(g.node_status()[0]["fits"])
+            for invalid in (-1, True, 8193):
                 with self.subTest(capacity=invalid), self.assertRaises(ValueError):
                     g.record_node({**split, "list_slot_capacity": invalid})
             g.record_node({**split, "list_slot_capacity": 0})
@@ -508,6 +510,56 @@ class ContractTests(unittest.TestCase):
                             {**NODE_STATUS, "node": "node", "firmware": None, "dns_port": 53, "partitions": [report("node", 1)["partitions"][0]] * 33}):
                 with self.assertRaises(ValueError):
                     g.record_node(invalid)
+
+    def test_psram_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            report = {**NODE_STATUS, "node": "device", "dns_port": 53, "partitions": [], "firmware": None}
+            g.record_node(report)
+            self.assertIsNone(g.node_status()[0]["psram_largest_free_block"])
+            for size in (0, 1024, 0xffffffff):
+                g.record_node({**report, "psram_largest_free_block": size})
+                self.assertEqual(g.node_status()[0]["psram_largest_free_block"], size)
+            for invalid in (-1, True, 0x100000000, "1024"):
+                with self.subTest(psram=invalid), self.assertRaises(ValueError):
+                    g.record_node({**report, "psram_largest_free_block": invalid})
+            for mode in range(7):
+                g.record_node({**report, "list_update_mode": mode})
+                self.assertEqual(g.node_status()[0]["list_update_mode"], mode)
+            for invalid in (-1, 7, True, "1"):
+                with self.subTest(mode=invalid), self.assertRaises(ValueError):
+                    g.record_node({**report, "list_update_mode": invalid})
+            for usage in ({"size": 0, "capacity": 0}, {"size": 71, "capacity": 100}):
+                g.record_node({**report, "list_psram": usage})
+                self.assertEqual(g.node_status()[0]["list_psram"], usage)
+            for invalid in ({}, {"size": 1, "capacity": 0}, {"size": True, "capacity": 1},
+                            {"size": -1, "capacity": 1}, {"size": 1, "capacity": 2, "extra": 0}):
+                with self.subTest(usage=invalid), self.assertRaises(ValueError):
+                    g.record_node({**report, "list_psram": invalid})
+
+    def test_storage_space_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({}, tmp)
+            part = {"name": "dnshole", "type": 1, "subtype": 64, "offset": 65536, "size": 8192, "encrypted": False}
+            report = {**NODE_STATUS, "node": "device", "dns_port": 53, "firmware": None, "partitions": [part], "list_slot_capacity": 8192}
+            flash = {"capacity": 8192, "reserved": 4096, "reclaimable": 4096, "copies": 1}
+            psram = {"capacity": 1000, "used": 600, "free": 400, "list": 450, "largest_free": 350}
+            g.record_node({**report, "list_flash_space": flash, "psram_space": psram})
+            self.assertEqual(g.node_status()[0]["list_flash_space"], flash)
+            self.assertEqual(g.node_status()[0]["psram_space"], psram)
+            g.record_node({**report, "psram_space": {**psram, "copies": 2}})
+            self.assertEqual(g.node_status()[0]["psram_space"]["copies"], 2)
+            for count in (-1, True, 5, "2"):
+                with self.subTest(count=count), self.assertRaises(ValueError):
+                    g.record_node({**report, "psram_space": {**psram, "copies": count}})
+            for bad in ({**flash, "reserved": 8192}, {**flash, "copies": 3}, {**flash, "capacity": 4096}, {**flash, "copies": True}):
+                with self.subTest(flash=bad), self.assertRaises(ValueError):
+                    g.record_node({**report, "list_flash_space": bad})
+            for bad in ({**psram, "free": 500}, {**psram, "largest_free": 401}, {**psram, "list": 1001}, {**psram, "used": True}):
+                with self.subTest(psram=bad), self.assertRaises(ValueError):
+                    g.record_node({**report, "psram_space": bad})
+            g.record_node({**report, "list_flash_space": None, "psram_space": None})
+            self.assertIsNone(g.node_status()[0]["list_flash_space"])
 
     def test_firmware_report(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -531,7 +583,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": [],
                       "component_version": "0.1.0", "list_installed_at": 1767225600}
-            for version, expected in (("0.1.0", True), ("0.2.1", True), ("0.2.2", True), ("0.2.3", False), ("0.10.0", False)):
+            for version, expected in (("0.1.0", True), ("0.2.2", True), ("0.2.3", True), ("0.2.4", False), ("0.10.0", False)):
                 with self.subTest(version=version):
                     g.record_node({**report, "component_version": version})
                     node = g.node_status()[0]

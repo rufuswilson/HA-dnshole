@@ -397,7 +397,7 @@
       const reasons = Array.isArray(node.update_prerequisites) ? node.update_prerequisites : [];
       const encryptedListPartition = !node.stale && (reasons.includes('list_partition_encrypted') ||
         (Array.isArray(node.partitions) && node.partitions.some(p => p.type === 1 && typeof p.name === 'string' && p.name.startsWith('dnshole') && p.encrypted === true)));
-      const reasonLabels = {initializing:'Device is starting', update_url_missing:'Update URL is not configured', list_partition_missing:'DNShole data partition is missing', list_partition_ambiguous:'Multiple DNShole data partitions were found', invalid_slot_layout:'Partition cannot be divided into two valid update slots', list_partition_encrypted:'DNShole data partition is encrypted', update_task_unavailable:'List update task could not start'};
+      const reasonLabels = {initializing:'Device is starting', update_url_missing:'Update URL is not configured', list_partition_missing:'DNShole data partition is missing', list_partition_ambiguous:'Multiple DNShole data partitions were found', invalid_slot_layout:'List partition layout is invalid', list_partition_encrypted:'DNShole data partition is encrypted', update_task_unavailable:'List update task could not start'};
       const reasonText = reasons.map(reason => reasonLabels[reason] || ('Unrecognized prerequisite: ' + reason)).join('; ');
       const versionText = node.list_version ? 'List version: ' + node.list_version : node.list_status === 'absent' ? 'List version: absent' : 'List version: unavailable';
       const updating = !node.stale && node.update_state === 'updating';
@@ -484,6 +484,14 @@
           entry.append(label, size);
           entries.append(entry);
         }
+        if (node.list_psram || Number.isInteger(node.psram_largest_free_block)) {
+          const entry = document.createElement('li'); entry.className = 'partition';
+          entry.title = (node.list_psram ? 'Total usable PSRAM reported by the device.' : 'Total usable PSRAM was not reported.') + (Number.isInteger(node.psram_largest_free_block) && node.psram_largest_free_block >= 0 ? ' Largest free contiguous block: ' + node.psram_largest_free_block.toLocaleString() + ' bytes at the time of the report.' : '');
+          const label = document.createElement('span'); label.textContent = 'PSRAM';
+          const size = document.createElement('span');
+          size.textContent = !node.list_psram ? 'Unavailable' : node.list_psram.capacity === 0 ? 'No PSRAM' : node.list_psram.capacity.toLocaleString() + ' bytes';
+          entry.append(label, size); entries.append(entry);
+        }
         if (!entries.children.length) {
           const unavailable = document.createElement('li'); unavailable.textContent = 'Unavailable'; entries.append(unavailable);
         }
@@ -518,19 +526,30 @@
           const value = document.createElement('span');
           if (newListPercent !== null) {
             const percent = newListPercent;
-            value.textContent = percent.toLocaleString(undefined, {maximumFractionDigits: 1}) + '% of update slot';
+            value.textContent = percent.toLocaleString(undefined, {maximumFractionDigits: 1}) + (node.list_update_mode == null ? '% of update slot' : '% of list partition');
             value.dataset.state = percent > 100 ? 'error' : percent > 90 ? 'warning' : 'fit';
-            estimate.title = 'Size comparison against the reported update slot; it does not guarantee an update.';
+            estimate.title = 'Size comparison against the reported list capacity; it does not guarantee an update or flash rollback.';
           } else value.textContent = 'update slot capacity unavailable';
           estimate.append(value); details.append(estimate);
         }
         details.append(version);
         const slotUsage = document.createElement('div'); slotUsage.className = 'list-slot-usage';
-        const listSize = node.list_storage && Number(node.list_storage.size);
-        const listCapacity = Number(node.capacity);
-        slotUsage.textContent = 'List slot usage: ' + (node.list_status === 'absent' ? 'absent' : node.list_storage && Number.isFinite(listSize) && listSize >= 0 && Number.isFinite(listCapacity) && listCapacity > 0
-          ? (100 * listSize / listCapacity).toLocaleString(undefined, {maximumFractionDigits:1}) + '% of slot' : 'unavailable');
-        details.append(slotUsage, lastUpdated);
+        const flashSpace = node.list_flash_space;
+        const percent = (used, capacity) => (100 * used / capacity).toLocaleString(undefined, {maximumFractionDigits:1}) + '%';
+        slotUsage.textContent = 'List partition usage: ' + (flashSpace && flashSpace.capacity > 0
+          ? percent(flashSpace.reserved, flashSpace.capacity) + ' (' + flashSpace.copies + (flashSpace.copies === 1 ? ' copy)' : ' copies)')
+          : node.list_status === 'absent' ? 'absent' : 'unavailable');
+        slotUsage.title = flashSpace ? 'Used: ' + flashSpace.reserved.toLocaleString() + ' bytes\nFree: ' + flashSpace.reclaimable.toLocaleString() + ' bytes' : 'Partition usage unavailable.';
+        const psramUsage = document.createElement('div');
+        const psram = node.psram_space;
+        psramUsage.textContent = 'PSRAM usage: ' + (!psram ? 'unavailable' : psram.capacity === 0 ? 'no PSRAM' : percent(psram.used, psram.capacity) + (Number.isInteger(psram.copies) ? ' (' + psram.copies + (psram.copies === 1 ? ' copy)' : ' copies)') : ''));
+        const consistent = psram && psram.used >= psram.list;
+        const reserved = consistent ? (psram.used - psram.list).toLocaleString() + ' bytes' : 'unavailable';
+        const listUsed = consistent ? psram.list.toLocaleString() + ' bytes' : 'unavailable';
+        const largestBlock = psram ? psram.largest_free : node.psram_largest_free_block;
+        const psramFree = Number.isInteger(largestBlock) && largestBlock >= 0 ? largestBlock.toLocaleString() + ' bytes' : 'unavailable';
+        psramUsage.title = 'Reserved: ' + reserved + '\nUsed: ' + listUsed + '\nFree: ' + psramFree + (psram && psram.free > largestBlock ? '\nFragmented memory!' : '');
+        details.append(slotUsage, psramUsage, lastUpdated);
         {
           const component = document.createElement('div'); component.className = 'device-component';
           component.append(document.createTextNode('DNShole version: '));

@@ -1,5 +1,6 @@
 #include "dnshole.h"
 #include "flash_slots.h"
+#include "psram_recovery.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/application.h"
@@ -27,11 +28,13 @@ bool PartitionReader::cache(uint32_t size, SemaphoreHandle_t mutex) {
   if (!partition_ || !size || size > size_) return false;
   auto *buffer = static_cast<uint8_t *>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!buffer) return false;
+  cache_allocated_.fetch_add(size);
+  cache_copies_.fetch_add(1);
   for (uint32_t offset = 0; offset < size;) {
     size_t n = size - offset;
     if (n > 4096) n = 4096;
     if (esp_partition_read(partition_, base_ + offset, buffer + offset, n) != ESP_OK) {
-      heap_caps_free(buffer); return false;
+      heap_caps_free(buffer); cache_allocated_.fetch_sub(size); cache_copies_.fetch_sub(1); return false;
     }
     offset += n;
     vTaskDelay(1);
@@ -42,6 +45,38 @@ bool PartitionReader::cache(uint32_t size, SemaphoreHandle_t mutex) {
   cache_ = buffer; cache_size_ = size;
   if (mutex) xSemaphoreGive(mutex);
   return true;
+}
+
+bool DNShole::cache_list_with_recovery(int slot, uint32_t size, SemaphoreHandle_t mutex) {
+  if (readers_[slot].cache(size, mutex)) return true;
+  if (!cache_mutex_ || !size) return false;
+  const uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  const size_t largest = heap_caps_get_largest_free_block(caps);
+  const size_t free = heap_caps_get_free_size(caps);
+  xSemaphoreTake(cache_mutex_, portMAX_DELAY);
+  const size_t previous_entries = dns_cache_.capacity();
+  const size_t cache_bytes = previous_entries * DnsCache::bytes_per_entry();
+  if (!psram_recovery_worth_trying(size, largest, free, cache_bytes)) {
+    xSemaphoreGive(cache_mutex_);
+    return false;
+  }
+  void *memory = dns_cache_.detach();
+  xSemaphoreGive(cache_mutex_);
+  heap_caps_free(memory);
+  ESP_LOGI(TAG, "PSRAM allocation needs a larger block; released DNS answer cache and retrying");
+  const bool cached = readers_[slot].cache(size, mutex);
+  // Rebuild only with remaining space, keeping a budget for future lists.
+  size_t target = DnsCache::target_for_space(heap_caps_get_free_size(caps), size);
+  if (target > previous_entries) target = previous_entries;
+  xSemaphoreTake(cache_mutex_, portMAX_DELAY);
+  dns_cache_.initialize([](size_t bytes, void *) -> void * {
+    return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  }, nullptr, target);
+  xSemaphoreGive(cache_mutex_);
+  ESP_LOGI(TAG, "PSRAM recovery %s; DNS answer cache has %u entries",
+           cached ? "loaded the list" : "could not load the list",
+           static_cast<unsigned>(dns_cache_.capacity()));
+  return cached;
 }
 
 void FilteringSwitch::write_state(bool state) {
@@ -256,15 +291,17 @@ void DNShole::report_loop() {
 bool DNShole::send_report() {
   char body[6144];
   char digest_json[67] = "null";
-  uint32_t list_offset = 0, list_size = 0;
+  uint32_t list_offset = 0, list_size = 0, list_psram_size = 0;
   uint64_t installed = 0;
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
+  const bool initialized = list_initialized_;
   if (list_initialized_ && active_ < 0) strcpy(digest_json, "\"absent\"");
-  if (serving_ && active_ >= 0 && slots_[active_]) {
+  if (serving_ && active_ >= 0 && slots_[active_] && active_flash_valid_) {
     list_offset = slots_[active_]->address;
     list_size = stores_[active_].size();
-    installed = installed_time_;
   }
+  if (serving_ && active_ >= 0) list_psram_size = readers_[active_].cache_size();
+  if (serving_) installed = installed_time_;
   if (serving_ && digest_known_) {
     static const char hex[] = "0123456789abcdef";
     digest_json[0] = '"';
@@ -303,6 +340,49 @@ bool DNShole::send_report() {
   }
   if (static_cast<size_t>(used) + 2 >= sizeof(body)) return false;
   body[used++] = ']'; body[used] = 0;
+  // The largest currently allocatable contiguous block is more useful than
+  // total free PSRAM for the list cache, which needs one allocation.
+  int psram_len = snprintf(body + used, sizeof(body) - used,
+                           ",\"psram_largest_free_block\":%lu",
+                           static_cast<unsigned long>(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+  if (psram_len < 0 || static_cast<size_t>(psram_len) >= sizeof(body) - used) return false;
+  used += psram_len;
+  int usage_len = snprintf(body + used, sizeof(body) - used,
+                           ",\"list_psram\":{\"size\":%lu,\"capacity\":%lu}",
+                           static_cast<unsigned long>(list_psram_size),
+                           static_cast<unsigned long>(heap_caps_get_total_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+  if (usage_len < 0 || static_cast<size_t>(usage_len) >= sizeof(body) - used) return false;
+  used += usage_len;
+  int mode_len = snprintf(body + used, sizeof(body) - used, ",\"list_update_mode\":%u", update_mode_.load());
+  if (mode_len < 0 || static_cast<size_t>(mode_len) >= sizeof(body) - used) return false;
+  used += mode_len;
+  // Flash has no allocator: count erase-aligned committed reservations. During
+  // a transfer the staging range can be incomplete, so report it as unknown.
+  const uint32_t flash_capacity = reported_slot_capacity_.load();
+  uint32_t flash_used = 0, flash_copies = 0;
+  const bool flash_known = initialized && update_state != 1 && flash_capacity &&
+      flash_reservation(flash_capacity, split_slot_capacity(flash_capacity, 0), list_size, flash_used, flash_copies) &&
+      (update_state_.load() & 0xff) != 1;
+  int space_len = flash_known
+      ? snprintf(body + used, sizeof(body) - used, ",\"list_flash_space\":{\"capacity\":%lu,\"reserved\":%lu,\"reclaimable\":%lu,\"copies\":%lu}",
+                 static_cast<unsigned long>(flash_capacity), static_cast<unsigned long>(flash_used),
+                 static_cast<unsigned long>(flash_capacity - flash_used), static_cast<unsigned long>(flash_copies))
+      : snprintf(body + used, sizeof(body) - used, ",\"list_flash_space\":null");
+  if (space_len < 0 || static_cast<size_t>(space_len) >= sizeof(body) - used) return false;
+  used += space_len;
+  multi_heap_info_t heap{};
+  heap_caps_get_info(&heap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  const size_t psram_capacity = heap_caps_get_total_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  const size_t psram_free = heap.total_free_bytes <= psram_capacity ? heap.total_free_bytes : psram_capacity;
+  const uint32_t list_allocated = readers_[0].allocated() + readers_[1].allocated();
+  const uint32_t list_copies = readers_[0].allocated_copies() + readers_[1].allocated_copies();
+  space_len = snprintf(body + used, sizeof(body) - used,
+      ",\"psram_space\":{\"capacity\":%lu,\"used\":%lu,\"free\":%lu,\"list\":%lu,\"largest_free\":%lu,\"copies\":%lu}",
+      static_cast<unsigned long>(psram_capacity), static_cast<unsigned long>(psram_capacity - psram_free),
+      static_cast<unsigned long>(psram_free), static_cast<unsigned long>(list_allocated),
+      static_cast<unsigned long>(heap.largest_free_block), static_cast<unsigned long>(list_copies));
+  if (space_len < 0 || static_cast<size_t>(space_len) >= sizeof(body) - used) return false;
+  used += space_len;
   const char *update_error = update_state == 2 ? update_error_name(static_cast<UpdateError>(update_result >> 8)) : nullptr;
   int error_len = snprintf(body + used, sizeof(body) - used, ",\"update_error\":%s%s%s",
                            update_error ? "\"" : "", update_error ? update_error : "null", update_error ? "\"" : "");
@@ -409,7 +489,7 @@ bool DNShole::send_report() {
 bool DNShole::cache_lookup(void *context, const uint8_t *query, size_t query_len, const DnsQuery &parsed,
                            uint8_t *response, size_t &response_len) {
   auto *self = static_cast<DNShole *>(context);
-  if (!self->dns_cache_.capacity()) return false;
+  if (!self->cache_mutex_) return false;
   xSemaphoreTake(self->cache_mutex_, portMAX_DELAY);
   bool hit = self->dns_cache_.lookup(query, query_len, parsed, uint64_t(esp_timer_get_time()) / 1000000, response, response_len);
   xSemaphoreGive(self->cache_mutex_);
@@ -418,7 +498,7 @@ bool DNShole::cache_lookup(void *context, const uint8_t *query, size_t query_len
 void DNShole::cache_insert(void *context, const uint8_t *query, size_t query_len, const DnsQuery &parsed,
                            const uint8_t *response, size_t response_len) {
   auto *self = static_cast<DNShole *>(context);
-  if (!self->dns_cache_.capacity()) return;
+  if (!self->cache_mutex_) return;
   xSemaphoreTake(self->cache_mutex_, portMAX_DELAY);
   self->dns_cache_.insert(query, query_len, parsed, response, response_len, uint64_t(esp_timer_get_time()) / 1000000);
   xSemaphoreGive(self->cache_mutex_);
@@ -521,11 +601,13 @@ void DNShole::run() {
     slots_[0] = slots_[1] = nullptr;
   }
   if (matching == 1 && slots_[0]) {
-    // Two equal, independently erasable regions. Leave any trailing sector unused.
+    // The first reader can address the entire partition; the second starts
+    // at the half-way boundary for independent dual-copy updates.
     uint32_t half = split_slot_capacity(slots_[0]->size, slots_[0]->address);
-    if (half) {
+    if (slots_[0]->address % 4096 == 0) {
+      slot_size_[0] = slots_[0]->size & ~uint32_t(4095);
       slots_[1] = slots_[0];
-      slot_size_[0] = slot_size_[1] = half;
+      slot_size_[1] = half;
       slot_base_[1] = half;
     }
   }
@@ -535,10 +617,13 @@ void DNShole::run() {
                                                static_cast<unsigned>(slot_base_[i]), static_cast<unsigned>(slot_size_[i]));
   }
   load_active();
-  reported_slot_capacity_.store(slot_size_[0] && slot_size_[1] ? (slot_size_[0] < slot_size_[1] ? slot_size_[0] : slot_size_[1]) : 0);
+  active_flash_valid_ = active_ >= 0;
+  reported_slot_capacity_.store(slot_size_[0]);
   uint8_t digest[32];
   bool known = active_ >= 0 && hash_slot(active_, digest);
-  const size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  const size_t psram_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  const size_t total_psram = heap_caps_get_total_size(psram_caps);
+  const size_t free_psram = heap_caps_get_free_size(psram_caps);
   const uint32_t list_size = active_ >= 0 ? stores_[active_].size() : 0;
   const size_t cache_target = DnsCache::target_for_space(free_psram, list_size);
   if (active_ >= 0 && readers_[active_].cache(list_size))
@@ -554,7 +639,18 @@ void DNShole::run() {
     ESP_LOGI(TAG, "DNS answer cache: %u entries in PSRAM (%u bytes)",
              static_cast<unsigned>(dns_cache_.capacity()),
              static_cast<unsigned>(dns_cache_.capacity() * DnsCache::bytes_per_entry()));
-  else ESP_LOGI(TAG, "DNS answer cache unavailable; forwarding normally");
+  else if (!total_psram)
+    ESP_LOGI(TAG, "DNS answer cache unavailable: no usable PSRAM detected (absent, disabled, or initialization failed); forwarding normally");
+  else if (cache_target < DnsCache::MIN_ENTRIES)
+    ESP_LOGI(TAG, "DNS answer cache unavailable: PSRAM budget too small (total %u, free before list %u, list %u bytes; minimum %u entries); forwarding normally",
+             static_cast<unsigned>(total_psram), static_cast<unsigned>(free_psram), static_cast<unsigned>(list_size),
+             static_cast<unsigned>(DnsCache::MIN_ENTRIES));
+  else if (!cache_mutex_)
+    ESP_LOGI(TAG, "DNS answer cache unavailable: could not create cache mutex; forwarding normally");
+  else
+    ESP_LOGI(TAG, "DNS answer cache unavailable: PSRAM allocation failed (target %u entries, free %u, largest block %u bytes); forwarding normally",
+             static_cast<unsigned>(cache_target), static_cast<unsigned>(heap_caps_get_free_size(psram_caps)),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(psram_caps)));
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
   serving_ = active_ >= 0;
   list_initialized_ = true;
@@ -567,7 +663,7 @@ void DNShole::run() {
     task_started = xTaskCreate(update_task_entry, "dnshole_update", 12288, this, 1, nullptr) == pdPASS;
     if (!task_started) ESP_LOGE(TAG, "Could not create update task");
   }
-  uint32_t reasons = update_prerequisites(matching, slot_size_[0] && slot_size_[1],
+  uint32_t reasons = update_prerequisites(matching, slot_size_[0] != 0,
       matching == 1 && slots_[0] && slots_[0]->encrypted, update_url_ != nullptr, task_started);
   update_prerequisites_.store(reasons);
   can_update_.store(reasons == 0);

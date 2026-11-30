@@ -21,8 +21,9 @@
 #include <cstring>
 
 namespace esphome { namespace DNShole {
-static constexpr char COMPONENT_VERSION[] = "0.2.3";
+static constexpr char COMPONENT_VERSION[] = "0.2.4";
 class DNShole;
+bool flash_reservation(uint32_t capacity, uint32_t half, uint32_t manual_size, uint32_t &reserved, uint32_t &copies);
 class FilteringSwitch : public switch_::Switch {
  public:
   void set_parent(DNShole *parent) { parent_ = parent; }
@@ -33,7 +34,11 @@ class FilteringSwitch : public switch_::Switch {
 class PartitionReader : public Reader {
  public:
   void set(const esp_partition_t *p, uint32_t base, uint32_t size) { partition_ = p; base_ = base; size_ = size; }
-  void clear_cache() { if (cache_) heap_caps_free(cache_); cache_ = nullptr; cache_size_ = 0; }
+  void clear_cache() { if (cache_) { heap_caps_free(cache_); cache_allocated_.fetch_sub(cache_size_); cache_copies_.fetch_sub(1); } cache_ = nullptr; cache_size_ = 0; }
+  bool cached() const { return cache_ != nullptr; }
+  uint32_t cache_size() const { return cache_size_; }
+  uint32_t allocated() const { return cache_allocated_.load(); }
+  uint32_t allocated_copies() const { return cache_copies_.load(); }
   // Pass the list mutex when this reader is already serving DNS queries.
   bool cache(uint32_t size, SemaphoreHandle_t mutex = nullptr);
   uint32_t capacity() const override { return partition_ ? size_ : 0; }
@@ -51,6 +56,8 @@ class PartitionReader : public Reader {
   uint32_t base_{0}, size_{0};
   uint8_t *cache_{nullptr};
   uint32_t cache_size_{0};
+  std::atomic<uint32_t> cache_allocated_{0};
+  std::atomic<uint32_t> cache_copies_{0};
   uint16_t reads_{0};
 };
 class DNShole : public Component {
@@ -91,6 +98,7 @@ class DNShole : public Component {
   UpdateError update_once();
   bool load_active();
   bool hash_slot(int slot, uint8_t *digest);
+  bool cache_list_with_recovery(int slot, uint32_t size, SemaphoreHandle_t mutex = nullptr);
   uint64_t installed_time_for(const uint8_t *digest);
   void run();
   void report_loop();
@@ -104,6 +112,11 @@ class DNShole : public Component {
   SemaphoreHandle_t cache_mutex_{nullptr};
   DnsCache dns_cache_{};
   int active_{-1};
+  bool active_flash_valid_{false};  // Protected by list_mutex_.
+  // 0 unknown, 1 single flash/no cache, 2 dual flash/no cache,
+  // 3 single flash/one cache, 4 dual flash/one cache,
+  // 5 single flash/two caches, 6 dual flash/two caches.
+  std::atomic<unsigned> update_mode_{0};
   std::atomic<bool> serving_{false};
   std::atomic<bool> listening_{false};
   std::atomic<uint32_t> udp_heartbeat_{0}, tcp_heartbeat_{0};

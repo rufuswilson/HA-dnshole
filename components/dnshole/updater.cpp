@@ -1,4 +1,5 @@
 #include "dnshole.h"
+#include "flash_slots.h"
 #include "esphome/core/log.h"
 #include "esp_http_client.h"
 #include "esp_timer.h"
@@ -180,6 +181,16 @@ void close_http(esp_http_client_handle_t c) { esp_http_client_close(c); esp_http
 bool DNShole::hash_slot(int slot, uint8_t *digest) {
   return slot >= 0 && slot < 2 && hash_partition(slots_[slot], slot_base_[slot], slot_size_[slot], stores_[slot].size(), digest);
 }
+bool flash_reservation(uint32_t capacity, uint32_t half, uint32_t manual_size, uint32_t &reserved, uint32_t &copies) {
+  reserved = copies = 0;
+  if (!capacity) return false;
+  Metadata meta{};
+  const MetadataState state = read_metadata(meta);
+  if (state == MetadataState::ERROR) return false;
+  uint32_t sizes[2] = {state == MetadataState::MISSING ? manual_size : meta.slot[0].size,
+                       state == MetadataState::MISSING ? 0u : meta.slot[1].size};
+  return reserved_flash_space(capacity, half, sizes[0], sizes[1], MAX_BLOB, reserved, copies);
+}
 uint64_t DNShole::installed_time_for(const uint8_t *digest) {
   Times times{};
   return read_times(times) ? find_time(times, digest) : 0;
@@ -229,8 +240,8 @@ void DNShole::update_loop() {
   }
 }
 UpdateError DNShole::update_once() {
-  if (!slots_[0] || !slots_[1] || !slot_size_[0] || !slot_size_[1] || slots_[0]->encrypted || slots_[1]->encrypted) {
-    ESP_LOGW(TAG, "Updates require two unencrypted list slots; retaining the current list");
+  if (!slots_[0] || !slots_[1] || slots_[0]->encrypted || slots_[1]->encrypted) {
+    ESP_LOGW(TAG, "Updates require an unencrypted list partition");
     return UpdateError::PREREQUISITES;
   }
   int64_t deadline = esp_timer_get_time() + DEADLINE_US, length;
@@ -301,56 +312,68 @@ UpdateError DNShole::update_once() {
   if (!ok) return manifest_error;
 
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
-  int previous = active_, target = previous == 1 ? 0 : 1;
-  bool currently_serving = serving_;
+  const int previous = active_;
+  const int target = previous == 1 ? 0 : 1;
+  const bool currently_serving = serving_ && previous >= 0;
+  const bool old_cached = currently_serving && readers_[previous].cached();
+  const bool old_flash_valid = currently_serving && active_flash_valid_;
+  const uint32_t old_base = previous >= 0 ? slot_base_[previous] : 0;
+  const uint32_t old_size = previous >= 0 ? stores_[previous].size() : 0;
+  uint8_t previous_digest[32]{};
+  bool previous_digest_known = currently_serving && digest_known_;
+  if (previous_digest_known) memcpy(previous_digest, active_digest_, sizeof(previous_digest));
   xSemaphoreGive(list_mutex_);
-  if (size > slot_size_[target]) {
-    ESP_LOGW(TAG, "List too large for target partition: %u bytes required, %u available",
-             static_cast<unsigned>(size), static_cast<unsigned>(slot_size_[target]));
+  const esp_partition_t *partition = slots_[0];
+  const uint32_t full = partition->address % 4096 == 0 ? partition->size & ~uint32_t(4095) : 0;
+  const uint32_t half = split_slot_capacity(partition->size, partition->address);
+  const uint32_t erase_size = (size + 4095u) & ~4095u;
+  if (!full || erase_size > full) {
+    ESP_LOGW(TAG, "List too large for list partition: %u bytes required, %u available",
+             static_cast<unsigned>(size), static_cast<unsigned>(full));
     return UpdateError::LIST_TOO_LARGE;
   }
+  // Two non-overlapping half slots are possible only when the existing and
+  // incoming lists both fit. A RAM-only old list cannot provide flash rollback.
+  const bool dual = independent_update(half, old_base, old_size, erase_size, old_flash_valid);
+  const uint32_t target_base = dual && old_base == 0 ? half : 0;
+  const unsigned physical_target = target_base ? 1 : 0;
+  const unsigned physical_previous = old_base ? 1 : 0;
+  const uint32_t target_capacity = target_base ? half : full;
   Metadata meta{};
   MetadataState state = read_metadata(meta);
   if (state == MetadataState::ERROR) { ESP_LOGW(TAG, "Could not read list metadata from NVS"); return UpdateError::METADATA; }
-  if (state == MetadataState::MISSING) { meta.magic = META_MAGIC; meta.active = previous >= 0 ? previous : target; }
-  uint8_t previous_digest[32]{};
-  bool previous_digest_known = false;
-  if (previous >= 0) {
-    Metadata committed = meta;
-    Record &old = meta.slot[previous];
-    old.size = stores_[previous].size(); old.count = stores_[previous].count();
-    if (!hash_partition(slots_[previous], slot_base_[previous], slot_size_[previous], old.size, old.digest)) {
+  if (state == MetadataState::MISSING) { meta.magic = META_MAGIC; meta.active = physical_target; }
+  if (old_flash_valid) {
+    Record &old = meta.slot[physical_previous];
+    old.size = old_size; old.count = stores_[previous].count();
+    if (!hash_partition(partition, old_base, old_base ? half : full, old.size, old.digest)) {
       ESP_LOGW(TAG, "Could not hash the active list partition"); return UpdateError::ACTIVE_LIST_READ;
     }
     memcpy(previous_digest, old.digest, sizeof(previous_digest));
     previous_digest_known = true;
-    if (currently_serving && stores_[previous].format() == format && old.size == size && old.count == count && !memcmp(old.digest, expected, 32)) {
-      // Keep an existing committed rollback version, even if it is older.
-      if (state == MetadataState::VALID) {
-        {
-          const Record &r = committed.slot[target];
-          uint8_t digest[32];
-          if (r.size && hash_partition(slots_[target], slot_base_[target], slot_size_[target], r.size, digest) && !memcmp(digest, r.digest, 32) &&
-              stores_[target].validate() && stores_[target].size() == r.size && stores_[target].count() == r.count)
-            return UpdateError::NONE;
-        }
-      }
-      uint32_t erase_size = (size + 4095u) & ~4095u;
-      if (erase_size > slot_size_[target]) { ESP_LOGW(TAG, "List does not fit after flash erase alignment"); return UpdateError::LIST_TOO_LARGE; }
-      // Commit the surviving slot and invalidate the destination before any
-      // flash writes, so interruption always leaves a recoverable copy.
-      memset(&meta.slot[target], 0, sizeof(Record));
-      meta.active = previous;
-      if (!save_metadata(meta)) { ESP_LOGW(TAG, "Could not save list metadata to NVS"); return UpdateError::METADATA; }
+    if (currently_serving && stores_[previous].format() == format && old.size == size &&
+        old.count == count && !memcmp(old.digest, expected, 32)) {
+      if (!dual) return UpdateError::NONE;
       readers_[target].clear_cache();
+      slots_[target] = partition; slot_base_[target] = target_base; slot_size_[target] = target_capacity;
+      readers_[target].set(partition, target_base, target_capacity);
+      const Record &saved = meta.slot[physical_target];
+      uint8_t digest[32];
+      if (saved.size && hash_partition(partition, target_base, target_capacity, saved.size, digest) &&
+          !memcmp(digest, saved.digest, 32) && stores_[target].validate() &&
+          stores_[target].size() == saved.size && stores_[target].count() == saved.count)
+        return UpdateError::NONE;
+      memset(&meta.slot[physical_target], 0, sizeof(Record));
+      meta.active = physical_previous;
+      if (!save_metadata(meta)) return UpdateError::METADATA;
       update_progress_.store(2u << 8); report_requested_.store(true);
-      bool copied = esp_partition_erase_range(slots_[target], slot_base_[target], erase_size) == ESP_OK;
+      bool copied = esp_partition_erase_range(partition, target_base, erase_size) == ESP_OK;
       uint8_t buffer[1024];
       TickType_t last_progress_report = xTaskGetTickCount();
       for (uint32_t pos = 0; copied && pos < size;) {
         size_t n = size - pos; if (n > sizeof(buffer)) n = sizeof(buffer);
-        copied = esp_partition_read(slots_[previous], slot_base_[previous] + pos, buffer, n) == ESP_OK &&
-                 esp_partition_write(slots_[target], slot_base_[target] + pos, buffer, n) == ESP_OK;
+        copied = esp_partition_read(partition, old_base + pos, buffer, n) == ESP_OK &&
+                 esp_partition_write(partition, target_base + pos, buffer, n) == ESP_OK;
         if (copied) {
           pos += n;
           update_progress_.store((2u << 8) | static_cast<uint16_t>((static_cast<uint64_t>(pos) * 100) / size));
@@ -359,22 +382,25 @@ UpdateError DNShole::update_once() {
         }
         vTaskDelay(1);
       }
-      uint8_t digest[32];
       update_progress_.store((3u << 8) | 255u); report_requested_.store(true);
-      if (!copied || !hash_partition(slots_[target], slot_base_[target], slot_size_[target], size, digest) || memcmp(digest, expected, 32) ||
-          !stores_[target].validate() || stores_[target].format() != format || stores_[target].size() != size || stores_[target].count() != count) {
-        ESP_LOGW(TAG, "Could not copy or validate list in second slot"); return UpdateError::SLOT_COPY;
-      }
-      meta.slot[target] = old;
-      if (!save_metadata(meta)) { ESP_LOGW(TAG, "Could not save list metadata to NVS"); return UpdateError::METADATA; }
+      if (!copied || !hash_partition(partition, target_base, target_capacity, size, digest) ||
+          memcmp(digest, expected, 32) || !stores_[target].validate() ||
+          stores_[target].format() != format || stores_[target].size() != size || stores_[target].count() != count)
+        return UpdateError::SLOT_COPY;
+      meta.slot[physical_target] = old;
+      if (!save_metadata(meta)) return UpdateError::METADATA;
       ESP_LOGI(TAG, "Initialized second list slot with the current list");
       return UpdateError::NONE;
     }
   }
+  // The spare reader is never used by DNS until activation. Its flash location
+  // can therefore be reassigned without changing the currently served reader.
+  readers_[target].clear_cache();
+  slots_[target] = partition; slot_base_[target] = target_base; slot_size_[target] = target_capacity;
+  readers_[target].set(partition, target_base, target_capacity);
   // Open the transfer before invalidating any existing list.
   client = open_http(url, length);
   if (!client) { ESP_LOGW(TAG, "Could not fetch list blob"); return UpdateError::LIST_FETCH; }
-  uint32_t erase_size = (size + 4095u) & ~4095u;
   if (length != size || esp_timer_get_time() >= deadline || erase_size > slot_size_[target]) {
     ESP_LOGW(TAG, "List transfer rejected: length=%lld, expected=%u, deadline_expired=%s, erase_size=%u, partition_size=%u",
              static_cast<long long>(length), static_cast<unsigned>(size),
@@ -383,10 +409,15 @@ UpdateError DNShole::update_once() {
     close_http(client); return UpdateError::LIST_TRANSFER;
   }
   // Record invalidation before the erase so interrupted writes cannot boot as valid.
-  memset(&meta.slot[target], 0, sizeof(Record));
-  meta.active = previous >= 0 ? previous : target;
+  invalidate_before_update(meta.slot, meta.active, physical_target, physical_previous, dual);
   if (!save_metadata(meta)) { ESP_LOGW(TAG, "Could not save list metadata to NVS"); close_http(client); return UpdateError::METADATA; }
-  readers_[target].clear_cache();
+  if (!dual && currently_serving) {
+    xSemaphoreTake(list_mutex_, portMAX_DELAY);
+    active_flash_valid_ = false;
+    if (!old_cached) { serving_ = false; active_ = -1; digest_known_ = false; installed_time_ = 0; }
+    xSemaphoreGive(list_mutex_);
+  }
+  update_mode_.store(dual ? (old_cached ? 4 : 2) : (old_cached ? 3 : 1));
   update_progress_.store(1u << 8); report_requested_.store(true);
   ok = esp_partition_erase_range(slots_[target], slot_base_[target], erase_size) == ESP_OK;
   uint8_t buffer[1024]; uint32_t pos = 0;
@@ -417,11 +448,12 @@ UpdateError DNShole::update_once() {
   if (!stores_[target].validate() || stores_[target].format() != format || stores_[target].size() != size || stores_[target].count() != count) {
     ESP_LOGW(TAG, "Downloaded list format, size, or domain count is invalid"); return UpdateError::LIST_FORMAT;
   }
-  bool cached = readers_[target].cache(size);
+  bool cached = cache_list_with_recovery(target, size);
   if (cached) ESP_LOGI(TAG, "Cached new blocklist in PSRAM before activation");
-  Record &record = meta.slot[target]; record.size = size; record.count = count; memcpy(record.digest, digest, 32);
+  if (old_cached && cached) update_mode_.store(dual ? 6 : 5);
+  Record &record = meta.slot[physical_target]; record.size = size; record.count = count; memcpy(record.digest, digest, 32);
   update_progress_.store((4u << 8) | 255u); report_requested_.store(true);
-  meta.active = target;
+  meta.active = physical_target;
   if (!save_metadata(meta)) { ESP_LOGW(TAG, "Could not commit list metadata to NVS"); return UpdateError::METADATA; }
   uint64_t installed = served_at ? served_at + static_cast<uint64_t>((esp_timer_get_time() - manifest_received) / 1000000) : 0;
   Times old_times{}, times{};
@@ -437,7 +469,7 @@ UpdateError DNShole::update_once() {
     installed = 0;
   }
   xSemaphoreTake(list_mutex_, portMAX_DELAY);
-  active_ = target; serving_ = true;
+  active_ = target; serving_ = true; active_flash_valid_ = true;
   if (previous >= 0 && previous != target) readers_[previous].clear_cache();
   installed_time_ = installed;
   memcpy(active_digest_, digest, sizeof(digest)); digest_known_ = true;
@@ -448,7 +480,7 @@ UpdateError DNShole::update_once() {
     // The old cache may have prevented a second allocation. Serve from flash
     // while loading the new cache, then publish it under the lookup mutex.
     ESP_LOGI(TAG, "Serving new blocklist from flash while retrying PSRAM cache");
-    if (readers_[target].cache(size, list_mutex_))
+    if (cache_list_with_recovery(target, size, list_mutex_))
       ESP_LOGI(TAG, "Cached active blocklist in PSRAM");
     else
       ESP_LOGI(TAG, "PSRAM cache unavailable; continuing with flash lookups");
