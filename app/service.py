@@ -821,12 +821,14 @@ class Generator:
         try:
             settings = self.settings
             sources = configured_sources(settings)
+            results = [{"name": source["name"], "state": "pending"} for source in sources]
+            self.source_results = list(results)
             if len(sources) > 100 or (sources and not any(s.get("required") for s in sources)):
                 raise ValueError("configure at least one required source")
             address = self.advertised_address(force=True)
             if address["error"]:
                 raise ValueError(address["error"])
-            domains, warnings, statuses, results = set(), [], [], []
+            domains, warnings, statuses = set(), [], []
             allowed = {normalize(x) for x in settings.get("allowlist", [])}
             fd, temporary = tempfile.mkstemp(prefix="provenance-", suffix=".tmp", dir=self.directory)
             os.close(fd)
@@ -836,11 +838,13 @@ class Generator:
             provenance.executemany("INSERT INTO allowlist VALUES (?)", ((entry,) for entry in allowed if entry))
             total = 0
             for source_id, source in enumerate(sources):
+                results[source_id] = {"name": source["name"], "state": "processing"}
+                self.source_results = list(results)
                 try:
                     fetched = fetch(source["url"], self.config.get("allow_private_sources", False))
                 except Exception as exc:
                     message = str(exc) or type(exc).__name__
-                    results.append({"name": source["name"], "state": "error" if source.get("required") else "omitted", "detail": message})
+                    results[source_id] = {"name": source["name"], "state": "error" if source.get("required") else "omitted", "detail": message}
                     self.source_results = list(results)
                     if source.get("required"):
                         self.source_status = statuses
@@ -864,7 +868,7 @@ class Generator:
                 except ValueError as exc:
                     raise ValueError(f"{source['name']}: {exc}") from exc
                 statuses.append(f"{source['name']}: {len(domains) - before} new domains")
-                results.append({"name": source["name"], "state": "ok", "count": len(domains) - before})
+                results[source_id] = {"name": source["name"], "state": "ok", "count": len(domains) - before}
                 self.source_results = list(results)
             if sources and len(domains) < MIN_COUNT:
                 raise ValueError(f"only {len(domains)} domains; minimum is {MIN_COUNT}")
@@ -931,6 +935,11 @@ class Generator:
             return True
         except Exception as exc:
             self.error = str(exc)
+            self.source_results = [
+                {"name": result["name"], "state": "error", "detail": str(exc) or type(exc).__name__}
+                if result["state"] == "processing" else result
+                for result in self.source_results
+            ]
             self.last_refresh_succeeded = False
             return False
         finally:
