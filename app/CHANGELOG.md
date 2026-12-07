@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.10
+
+- Identify the development app and repository by name, and restore stable names for release pull requests.
+- Automatically create a release branch when the app version increases on development, and check stable app names in release pull requests.
+
 ## 0.7.9
 
 - Require node report version 2 and the current diagnostics fields (component 0.2.7). Update the dashboard and all component firmware together; earlier device reports and saved snapshots are rejected until each device reports again.

@@ -25,6 +25,17 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: python tools/check_release_versions.py "$BASE_SHA" "$HEAD_SHA"
+      - name: Check stable app names
+        if: github.event_name == 'pull_request'
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          for filename, expected in (("repository.yaml", "name: DNShole Apps"),
+                                     ("app/config.yaml", "name: DNShole Dashboard")):
+              if Path(filename).read_text(encoding="utf-8").splitlines().count(expected) != 1:
+                  raise SystemExit(f"{filename} must use the stable name. Open the PR from a release/* branch to enable automatic cleanup.")
+          PY
 
   app:
     name: App and dashboard
