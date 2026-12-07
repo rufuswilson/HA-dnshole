@@ -30,9 +30,9 @@ class ReleaseVersionTests(unittest.TestCase):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(content, encoding="utf-8")
 
-    def commit(self):
+    def commit(self, message="fixture"):
         self.git("add", ".")
-        self.git("commit", "-qm", "fixture", "--allow-empty")
+        self.git("commit", "-qm", message, "--allow-empty")
         return self.git("rev-parse", "HEAD")
 
     def check(self):
@@ -127,7 +127,8 @@ class ReleaseVersionTests(unittest.TestCase):
 
         # A tag on a divergent commit must still be rejected.
         self.git("checkout", "-qb", "other", older)
-        divergent = self.commit()
+        divergent = self.commit("divergent fixture")
+        self.assertNotEqual(divergent, newer)
         result = tag(divergent)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("refusing to move it", result.stderr)
