@@ -1,6 +1,7 @@
 #include "dnshole.h"
 #include "flash_slots.h"
 #include "psram_recovery.h"
+#include "udp_wait.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/application.h"
@@ -775,6 +776,7 @@ void DNShole::run() {
   auto &query_ = network_->query;
   auto &response_ = network_->response;
   auto &domain_ = network_->domain;
+  unsigned ready_iterations = 0;
   for (;;) {
     udp_heartbeat_.store(xTaskGetTickCount());
     if (!listening_.load()) {
@@ -786,6 +788,19 @@ void DNShole::run() {
         vTaskDelay(pdMS_TO_TICKS(1000)); continue;
       }
       listening_.store(true);
+    }
+    int active_fds[UDP_SLOTS];
+    size_t active_count = 0;
+    for (const auto &request : requests_)
+      if (request.active) active_fds[active_count++] = request.fd;
+    // Wake periodically even without traffic to check upstream deadlines and
+    // the watchdog heartbeat. Ready sockets wake the loop immediately.
+    int ready = wait_for_udp(listener, active_fds, active_count, 50);
+    if (ready < 0) {
+      if (errno == EINTR) continue;
+      ESP_LOGW(TAG, "UDP select failed: %d", errno);
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      // Probe the sockets below so existing receive-error recovery can run.
     }
     sockaddr_in client{}; socklen_t client_len = sizeof(client);
     int n = recvfrom(listener, query_, sizeof(query_), 0, reinterpret_cast<sockaddr *>(&client), &client_len);
@@ -859,7 +874,13 @@ void DNShole::run() {
         } else if (!try_next_upstream(request)) send_failure(request);
       }
     }
-    vTaskDelay(pdMS_TO_TICKS(10));
+    // A continuously readable listener must not starve the idle task or other
+    // lower-priority work. Idle waits and timeout checks do not require a yield.
+    if (ready > 0) {
+      if (++ready_iterations >= 32) { ready_iterations = 0; vTaskDelay(1); }
+    } else {
+      ready_iterations = 0;
+    }
   }
 }
 }}  // namespace esphome::DNShole

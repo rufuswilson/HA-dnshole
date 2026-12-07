@@ -126,6 +126,8 @@
     .test-form label.test-detail { display:flex; align-items:center; align-self:end; min-height:44px; flex:0 0 auto; }
     .test-form input[type=checkbox] { width:18px; height:18px; margin:0; accent-color:var(--accent); }
     .test-result { flex-basis:100%; margin:0; overflow-wrap:anywhere; }
+    .test-result ul { margin:0; padding-left:1.4em; }
+    .test-result li + li { margin-top:4px; }
     .settings-form { display:grid; gap:16px; padding:20px; }
     .settings-form details { margin:0; padding:0; border:0; border-top:1px solid var(--line); border-radius:0; box-shadow:none; }
     .settings-form details[open] { padding-bottom:16px; }
@@ -221,7 +223,7 @@
       <label>Record type<select id="test-type"><option value="A">A</option><option value="AAAA">AAAA</option></select></label>
       <label class="test-detail"><input id="test-detailed" type="checkbox"> Detailed</label>
       <button class="refresh" id="test-submit" type="submit">Test domain</button>
-      <p class="test-result" id="test-result" role="status" aria-live="polite"></p>
+      <div class="test-result" id="test-result" role="status" aria-live="polite"></div>
     </form>
     <details><summary>About detailed results</summary><p class="caption">Detailed also checks the device's current filtering decision and the published list. The DNS and detailed tests are separate requests, so their results may differ if state changes between them. NXDOMAIN can also come from upstream.</p></details>
   </section>
@@ -727,23 +729,25 @@
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Test failed');
       const codes = {0:'NOERROR', 1:'FORMERR', 2:'SERVFAIL', 3:'NXDOMAIN', 4:'NOTIMP', 5:'REFUSED'};
-      result.textContent = data.dns_error || (node + ' returned ' + (codes[data.rcode] || 'DNS code ' + data.rcode) + ' for ' + data.domain + ' (' + type + '), with ' + data.answers + ' answer(s)' + (data.truncated ? ' (response truncated).' : '.'));
+      const lines = [data.dns_error || (node + ' returned ' + (codes[data.rcode] || 'DNS code ' + data.rcode) + ' for ' + data.domain + ' (' + type + '), with ' + data.answers + ' answer(s)' + (data.truncated ? ' (response truncated).' : '.'))];
       if (data.diagnostic) {
         const decisions = {blocked:'The device would block this domain.', forwarded:'The device would forward this domain.', disabled:'Filtering is disabled on the device.', no_list:'The device has no active list.', error:'The device could not read its list.'};
-        result.textContent += ' ' + (data.diagnostic.error || decisions[data.diagnostic.decision] || 'Detailed test unavailable.');
+        lines.push(data.diagnostic.error || decisions[data.diagnostic.decision] || 'Detailed test unavailable.');
       }
       const explanation = data.list_explanation;
-      if (!detailed) return;
-      if (!explanation || explanation.status === 'unavailable') result.textContent += ' Published list check unavailable.';
-      else {
-        result.textContent += explanation.status === 'allowed' ? ' Published allowlist permits this domain via ' + explanation.allowed_domain + '.' : explanation.status === 'matched' ? ' Published list matches ' + explanation.matched_domain + (explanation.matched_domain === data.domain ? ' exactly.' : ' as a parent domain.') : ' No matching domain or parent was found in the published list.';
-        result.textContent += explanation.device_list === 'current' ? ' The device last reported this publication.' : explanation.device_list === 'different' ? ' The device last reported a different list.' : ' The device list version is unknown.';
+      if (detailed && (!explanation || explanation.status === 'unavailable')) lines.push('Published list check unavailable.');
+      else if (detailed) {
+        lines.push(explanation.status === 'allowed' ? 'Published allowlist permits this domain via ' + explanation.allowed_domain + '.' : explanation.status === 'matched' ? 'Published list matches ' + explanation.matched_domain + (explanation.matched_domain === data.domain ? ' exactly.' : ' as a parent domain.') : 'No matching domain or parent was found in the published list.');
+        lines.push(explanation.device_list === 'current' ? 'The device last reported this publication.' : explanation.device_list === 'different' ? 'The device last reported a different list.' : 'The device list version is unknown.');
         if (Array.isArray(explanation.sources)) {
-          result.textContent += explanation.sources.length ? ' ' + (explanation.matched_domain || data.domain) + ' appeared in: ' + explanation.sources.join(', ') + '.' : ' No source contained ' + (explanation.matched_domain || data.domain) + '.';
-          if (explanation.allowlisted) result.textContent += ' ' + data.domain + ' was allowlisted for this publication.';
-          if (Array.isArray(explanation.domain_sources) && explanation.domain_sources.length) result.textContent += ' ' + data.domain + ' appeared in: ' + explanation.domain_sources.join(', ') + '.';
-        } else result.textContent += ' Source information is unavailable for this publication.';
+          lines.push(explanation.sources.length ? (explanation.matched_domain || data.domain) + ' appeared in: ' + explanation.sources.join(', ') + '.' : 'No source contained ' + (explanation.matched_domain || data.domain) + '.');
+          if (explanation.allowlisted) lines.push(data.domain + ' was allowlisted for this publication.');
+          if (Array.isArray(explanation.domain_sources) && explanation.domain_sources.length) lines.push(data.domain + ' appeared in: ' + explanation.domain_sources.join(', ') + '.');
+        } else lines.push('Source information is unavailable for this publication.');
       }
+      const list = document.createElement('ul');
+      for (const line of lines) { const item = document.createElement('li'); item.textContent = line; list.append(item); }
+      result.replaceChildren(list);
     } catch (error) { result.textContent = error.message || 'Could not test the domain.'; }
     finally { button.disabled = false; }
   });

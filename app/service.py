@@ -30,7 +30,7 @@ HISTORY_LIMIT = 50
 RETAIN_RECENT = 5
 BLOB_GRACE_SECONDS = 7 * 24 * 3600
 # Keep in sync with COMPONENT_VERSION in components/dnshole/dnshole.h.
-LATEST_COMPONENT_VERSION = "0.2.5"
+LATEST_COMPONENT_VERSION = "0.2.6"
 
 
 def retry_delay(failures, base=60, cap=3600):

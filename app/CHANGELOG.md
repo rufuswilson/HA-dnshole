@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.8
+
+- Wait for DNS UDP sockets to become ready instead of polling at a fixed interval, while continuing to check deadlines and yield under sustained traffic (component 0.2.6).
+- Present domain-test results as separate list items for easier reading.
+
 ## 0.7.7
 
 - Add a confirmation dialog when removing a device and refresh the device list after removal.

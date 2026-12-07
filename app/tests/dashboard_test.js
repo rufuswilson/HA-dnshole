@@ -7,7 +7,7 @@ class Element {
   constructor() { this.dataset = {}; this.listeners = {}; this.textContent = ''; this.disabled = false; this.children = []; this.attributes = {}; }
   addEventListener(type, callback) { this.listeners[type] = callback; }
   querySelectorAll() { return []; }
-  replaceChildren() { this.children = []; }
+  replaceChildren(...children) { this.children = children; }
   append(...children) { this.children.push(...children); }
   setAttribute(name, value) { this.attributes[name] = value; }
   remove() {}
@@ -290,15 +290,18 @@ vm.runInNewContext(script, context);
   assert.equal(JSON.parse(testRequest.options.body).node, 'old');
   assert.equal(JSON.parse(testRequest.options.body).type, 'AAAA');
   assert.equal(JSON.parse(testRequest.options.body).detailed, true);
-  assert.match(elements.get('test-result').textContent, /NXDOMAIN for example.com \(AAAA\)/);
-  assert.match(elements.get('test-result').textContent, /Published list matches example.com exactly/);
-  assert.match(elements.get('test-result').textContent, /device last reported a different list/);
-  assert.match(elements.get('test-result').textContent, /source A, source B/);
-  assert.match(elements.get('test-result').textContent, /was allowlisted/);
+  const detailedResults = elements.get('test-result').children[0].children.map(item => item.textContent);
+  assert.equal(detailedResults.length, 5);
+  assert.match(detailedResults[0], /NXDOMAIN for example.com \(AAAA\)/);
+  assert.match(detailedResults[1], /Published list matches example.com exactly/);
+  assert.match(detailedResults[2], /device last reported a different list/);
+  assert.match(detailedResults[3], /source A, source B/);
+  assert.match(detailedResults[4], /was allowlisted/);
   elements.get('test-detailed').checked = false;
   await elements.get('test-form').listeners.submit({preventDefault() {}});
   assert.equal(JSON.parse(requests.filter(request => request.url.endsWith('/test-domain')).at(-1).options.body).detailed, false);
-  assert.doesNotMatch(elements.get('test-result').textContent, /Published list matches/);
+  assert.equal(elements.get('test-result').children[0].children.length, 1);
+  assert.match(elements.get('test-result').children[0].children[0].textContent, /NXDOMAIN/);
   await versionBadge(rows[1]).listeners.click();
   const targeted = requests.find(request => request.url.endsWith('/update-device'));
   assert.equal(targeted.options.method, 'POST');
