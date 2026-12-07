@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- Bump the app release version to 0.8.0; the component remains at 0.2.7.
+
 ## 0.7.10
 
 - Identify the development app and repository by name, and restore stable names for release pull requests.
