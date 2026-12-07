@@ -13,6 +13,8 @@ See the [project setup guide and ESPHome examples](https://github.com/rufuswilso
 
 ## App configuration
 
+List settings saved in the app configuration folder must contain `hagezi`, `easylist`, `sources`, `allowlist`, `blocklist`, and `package_type`. If an older `settings.json` lacks fields, stop the app and back up that file before updating. Add only the missing fields: use `{}` for `easylist`, `[]` for `blocklist`, and `"names"` for `package_type`; retain the existing selections and domains. The app rejects incomplete saved settings at startup and does not overwrite the file. New installations start with all fields present.
+
 | Option | Default | Description |
 | --- | --- | --- |
 | `advertised_url` | `auto` | Detect the host IPv4 address and mapped port, or specify an HTTP origin reachable by devices, such as `http://192.168.1.2:8080`. |

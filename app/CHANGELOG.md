@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.9
+
+- Require node report version 2 and the current diagnostics fields (component 0.2.7). Update the dashboard and all component firmware together; earlier device reports and saved snapshots are rejected until each device reports again.
+- Require all current list-settings fields. Before updating, add any missing fields to an older saved `settings.json`; the app refuses to start with incomplete settings and leaves the file untouched.
+
 ## 0.7.8
 
 - Wait for DNS UDP sockets to become ready instead of polling at a fixed interval, while continuing to check deadlines and yield under sustained traffic (component 0.2.6).

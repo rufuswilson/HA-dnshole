@@ -317,8 +317,8 @@ bool DNShole::send_report() {
   uint8_t update_state = update_result & 0xff;
   const char *update_status = update_state == 1 ? "updating" : update_state == 2 ? "error" : "idle";
   int used = report_listening_
-      ? snprintf(body, sizeof(body), "{\"report_version\":1,\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"refresh_port\":%u,\"refresh_token\":\"%s\",\"can_update\":%s,\"can_test_detail\":true,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_), static_cast<unsigned>(report_listen_port_), report_token_, can_update_.load() ? "true" : "false")
-      : snprintf(body, sizeof(body), "{\"report_version\":1,\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_));
+      ? snprintf(body, sizeof(body), "{\"report_version\":2,\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"refresh_port\":%u,\"refresh_token\":\"%s\",\"can_update\":%s,\"can_test_detail\":true,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_), static_cast<unsigned>(report_listen_port_), report_token_, can_update_.load() ? "true" : "false")
+      : snprintf(body, sizeof(body), "{\"report_version\":2,\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_));
   if (used < 0 || static_cast<size_t>(used) >= sizeof(body)) return false;
   unsigned count = 0;
   esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);

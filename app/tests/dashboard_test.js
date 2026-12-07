@@ -24,7 +24,7 @@ const document = {
 };
 const data = {manifest: null, refreshing: false, sources: [], nodes: []};
 const requests = [];
-const settingsData = {catalog:{groups:{multi:['pro']}, lists:{pro:'https://example.com', fake:'https://example.com/fake'}, display:{multi:'Multi',pro:'Pro',fake:'Fake'}}, easylist_catalog:{lists:{ads:'https://example.com/ads',privacy:'https://example.com/privacy'},display:{ads:'EasyList',privacy:'EasyPrivacy'}}, settings:{hagezi:{multi:'Pro',fake:true},easylist:{ads:true},sources:[],allowlist:['example.com'],blocklist:['ads.example.com']}};
+const settingsData = {catalog:{groups:{multi:['pro']}, lists:{pro:'https://example.com', fake:'https://example.com/fake'}, display:{multi:'Multi',pro:'Pro',fake:'Fake'}}, easylist_catalog:{lists:{ads:'https://example.com/ads',privacy:'https://example.com/privacy'},display:{ads:'EasyList',privacy:'EasyPrivacy'}}, settings:{hagezi:{multi:'Pro',fake:true},easylist:{ads:true},sources:[],allowlist:['example.com'],blocklist:['ads.example.com'],package_type:'names'}};
 let fail = false;
 const context = {
   document, location: {pathname: '/ingress/token/'}, localStorage: {getItem() {}, setItem() {}},
@@ -90,6 +90,7 @@ vm.runInNewContext(script, context);
     {node: 'old', partitions: [], capacity: 100, fits: true, list_version: 'b'.repeat(24), list_status: 'obsolete', component_version:'0.0.9', component_upgrade_available:true, latest_component_version:'0.1.0', can_update: true, last_seen: '2026-01-01T00:00:00Z'},
     {node: 'unknown', partitions: [], list_version: null, list_status: 'unknown', last_seen: '2026-01-01T00:00:00Z'},
   ];
+  for (const node of data.nodes) Object.assign(node, {list_psram: {size: 0, capacity: 0}, psram_largest_free_block: 0, psram_space: {capacity: 0, used: 0, free: 0, list: 0, largest_free: 0, copies: 0}});
   await button.listeners.click();
   const rows = elements.get('nodes').children;
   const indicators = row => row.children[1].children;
@@ -114,7 +115,7 @@ vm.runInNewContext(script, context);
   assert.equal(elements.get('nodes').children[2].children[2].children[0].textContent, 'List: updating');
   assert.equal(elements.get('nodes').children[2].children[4].children[1].children[1].textContent, 'absent');
   data.nodes[2].update_state = 'idle'; data.nodes[2].list_status = 'unknown';
-  assert.equal(rows[2].children[4].children.at(-2).children[0].textContent, 'Unavailable');
+  assert.equal(rows[2].children[4].children.at(-2).children[0].children[1].textContent, 'No PSRAM');
   assert.equal(rows[2].children[5].children[1].textContent, 'Last IP: Unknown');
   data.nodes[0].component_upgrade_available = true;
   await button.listeners.click();
@@ -158,14 +159,14 @@ vm.runInNewContext(script, context);
   assert.match(indicators(rows[1])[1].attributes['aria-label'], /DNShole version: 0.0.9/);
   assert.equal(details.children[7].textContent, 'Partitions');
   assert.equal(details.children[2].textContent, 'List partition usage: unavailable');
-  assert.equal(details.children[3].textContent, 'PSRAM usage: unavailable');
+  assert.equal(details.children[3].textContent, 'PSRAM usage: no PSRAM');
   assert.equal(details.children[6].textContent, 'Firmware size: 0.00 MiB (0.00 MiB free)');
   assert.equal(rows[2].children[4].children[2].textContent, 'List partition usage: unavailable');
   assert.equal(rows[2].children[4].children[6].textContent, 'Firmware size: unavailable');
   assert.equal(rows[1].children[4].children[1].className, 'new-list-size');
   assert.equal(rows[1].children[4].children[2].className, 'list-version');
   assert.equal(rows[1].children[4].children[3].className, 'list-slot-usage');
-  assert.equal(rows[1].children[4].children[1].children[1].textContent, '100% of update slot');
+  assert.equal(rows[1].children[4].children[1].children[1].textContent, '100% of list partition');
   assert.equal(rows[1].children[4].children[1].children[1].dataset.state, 'warning');
   assert.equal(rows[0].children[4].children.some(child => child.className === 'new-list-size'), false);
   assert.equal(rows[2].children[4].children.some(child => child.className === 'new-list-size'), false);
@@ -396,7 +397,7 @@ vm.runInNewContext(script, context);
   assert.equal(elements.get('confirm-remove').disabled, false);
   assert.match(elements.get('device-refresh-status').textContent, /Could not remove/);
   context.fetch = async (url, options = {}) => { requests.push({url, options}); return {ok:true, json:async () => data}; };
-  for (const [usage, expected] of [[{capacity: 0, used: 0, free: 0, list: 0, largest_free: 0, copies: 0}, 'no PSRAM'], [{capacity: 100, used: 80, free: 20, list: 60, largest_free: 15, copies: 1}, '80% (1 copy)'], [{capacity: 100, used: 80, free: 20, list: 60, largest_free: 15, copies: 2}, '80% (2 copies)'], [{capacity: 100, used: 80, free: 20, list: 60, largest_free: 15}, '80%']]) {
+  for (const [usage, expected] of [[{capacity: 0, used: 0, free: 0, list: 0, largest_free: 0, copies: 0}, 'no PSRAM'], [{capacity: 100, used: 80, free: 20, list: 60, largest_free: 15, copies: 1}, '80% (1 copy)'], [{capacity: 100, used: 80, free: 20, list: 60, largest_free: 15, copies: 2}, '80% (2 copies)']]) {
     data.nodes[0].psram_space = usage;
     await button.listeners.click();
     const details = elements.get('nodes').children[0].children[4];
@@ -404,7 +405,7 @@ vm.runInNewContext(script, context);
     assert.ok(details.children.some(child => child.textContent.startsWith('PSRAM usage: ') && child.title === 'Reserved: ' + (usage.used - usage.list).toLocaleString() + ' bytes\nUsed: ' + usage.list.toLocaleString() + ' bytes\nFree: ' + usage.largest_free.toLocaleString() + ' bytes' + (usage.free > usage.largest_free ? '\nFragmented memory!' : '')));
     assert.ok(!details.children.some(child => child.textContent.startsWith('List copy mode:')));
   }
-  for (const [size, usage, expected] of [[0, {size: 0, capacity: 0}, 'No PSRAM'], [0, {size: 0, capacity: 100}, '100 bytes'], [0, null, 'Unavailable'], [262144, {size: 786432, capacity: 1107552}, '1,107,552 bytes']]) {
+  for (const [size, usage, expected] of [[0, {size: 0, capacity: 0}, 'No PSRAM'], [0, {size: 0, capacity: 100}, '100 bytes'], [262144, {size: 786432, capacity: 1107552}, '1,107,552 bytes']]) {
     data.nodes[0].psram_largest_free_block = size;
     data.nodes[0].list_psram = usage;
     await button.listeners.click();
@@ -412,13 +413,9 @@ vm.runInNewContext(script, context);
     assert.ok(partitions.some(row => row.children[0].textContent === 'PSRAM' && row.children[1].textContent === expected));
     assert.ok(partitions.some(row => row.children[0].textContent === 'PSRAM' && row.title.includes('Largest free contiguous block: ' + size.toLocaleString() + ' bytes')));
   }
-  data.nodes[0].psram_space = {capacity: 100, used: 50, free: 50, list: 60, largest_free: 40};
+  data.nodes[0].psram_space = {capacity: 100, used: 50, free: 50, list: 60, largest_free: 40, copies: 1};
   await button.listeners.click();
   assert.ok(elements.get('nodes').children[0].children[4].children.some(child => child.textContent.startsWith('PSRAM usage:') && child.title === 'Reserved: unavailable\nUsed: unavailable\nFree: 40 bytes\nFragmented memory!'));
-  data.nodes[0].psram_space = null;
-  data.nodes[0].psram_largest_free_block = 262144;
-  await button.listeners.click();
-  assert.ok(elements.get('nodes').children[0].children[4].children.some(child => child.textContent === 'PSRAM usage: unavailable' && child.title === 'Reserved: unavailable\nUsed: unavailable\nFree: 262,144 bytes'));
   data.nodes[0].list_flash_space = {capacity: 1024, reserved: 768, reclaimable: 256, copies: 2};
   await button.listeners.click();
   assert.ok(elements.get('nodes').children[0].children[4].children.some(child => child.textContent === 'List partition usage: 75% (2 copies)' && child.title === 'Used: 768 bytes\nFree: 256 bytes'));

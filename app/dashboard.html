@@ -511,16 +511,13 @@
           entry.append(label, size);
           entries.append(entry);
         }
-        if (node.list_psram || Number.isInteger(node.psram_largest_free_block)) {
+        {
           const entry = document.createElement('li'); entry.className = 'partition';
-          entry.title = (node.list_psram ? 'Total usable PSRAM reported by the device.' : 'Total usable PSRAM was not reported.') + (Number.isInteger(node.psram_largest_free_block) && node.psram_largest_free_block >= 0 ? ' Largest free contiguous block: ' + node.psram_largest_free_block.toLocaleString() + ' bytes at the time of the report.' : '');
+          entry.title = 'Total usable PSRAM reported by the device. Largest free contiguous block: ' + node.psram_largest_free_block.toLocaleString() + ' bytes at the time of the report.';
           const label = document.createElement('span'); label.textContent = 'PSRAM';
           const size = document.createElement('span');
-          size.textContent = !node.list_psram ? 'Unavailable' : node.list_psram.capacity === 0 ? 'No PSRAM' : node.list_psram.capacity.toLocaleString() + ' bytes';
+          size.textContent = node.list_psram.capacity === 0 ? 'No PSRAM' : node.list_psram.capacity.toLocaleString() + ' bytes';
           entry.append(label, size); entries.append(entry);
-        }
-        if (!entries.children.length) {
-          const unavailable = document.createElement('li'); unavailable.textContent = 'Unavailable'; entries.append(unavailable);
         }
         const version = document.createElement('p'); version.className = 'list-version';
         version.append(document.createTextNode('List version: '));
@@ -553,7 +550,7 @@
           const value = document.createElement('span');
           if (newListPercent !== null) {
             const percent = newListPercent;
-            value.textContent = percent.toLocaleString(undefined, {maximumFractionDigits: 1}) + (node.list_update_mode == null ? '% of update slot' : '% of list partition');
+            value.textContent = percent.toLocaleString(undefined, {maximumFractionDigits: 1}) + '% of list partition';
             value.dataset.state = percent > 100 ? 'error' : percent > 90 ? 'warning' : 'fit';
             estimate.title = 'Size comparison against the reported list capacity; it does not guarantee an update or flash rollback.';
           } else value.textContent = 'update slot capacity unavailable';
@@ -569,13 +566,13 @@
         slotUsage.title = flashSpace ? 'Used: ' + flashSpace.reserved.toLocaleString() + ' bytes\nFree: ' + flashSpace.reclaimable.toLocaleString() + ' bytes' : 'Partition usage unavailable.';
         const psramUsage = document.createElement('div');
         const psram = node.psram_space;
-        psramUsage.textContent = 'PSRAM usage: ' + (!psram ? 'unavailable' : psram.capacity === 0 ? 'no PSRAM' : percent(psram.used, psram.capacity) + (Number.isInteger(psram.copies) ? ' (' + psram.copies + (psram.copies === 1 ? ' copy)' : ' copies)') : ''));
-        const consistent = psram && psram.used >= psram.list;
+        psramUsage.textContent = 'PSRAM usage: ' + (psram.capacity === 0 ? 'no PSRAM' : percent(psram.used, psram.capacity) + ' (' + psram.copies + (psram.copies === 1 ? ' copy)' : ' copies)'));
+        const consistent = psram.used >= psram.list;
         const reserved = consistent ? (psram.used - psram.list).toLocaleString() + ' bytes' : 'unavailable';
         const listUsed = consistent ? psram.list.toLocaleString() + ' bytes' : 'unavailable';
-        const largestBlock = psram ? psram.largest_free : node.psram_largest_free_block;
+        const largestBlock = psram.largest_free;
         const psramFree = Number.isInteger(largestBlock) && largestBlock >= 0 ? largestBlock.toLocaleString() + ' bytes' : 'unavailable';
-        psramUsage.title = 'Reserved: ' + reserved + '\nUsed: ' + listUsed + '\nFree: ' + psramFree + (psram && psram.free > largestBlock ? '\nFragmented memory!' : '');
+        psramUsage.title = 'Reserved: ' + reserved + '\nUsed: ' + listUsed + '\nFree: ' + psramFree + (psram.free > largestBlock ? '\nFragmented memory!' : '');
         details.append(slotUsage, psramUsage, lastUpdated);
         {
           const component = document.createElement('div'); component.className = 'device-component';
@@ -679,12 +676,12 @@
         checkControls[id] = input; label.append(input, document.createTextNode(catalog.display[id])); $('settings-checks').append(label);
       }
       for (const id of Object.keys(data.easylist_catalog.lists)) {
-        const label = document.createElement('label'), input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!(data.settings.easylist || {})[id];
+        const label = document.createElement('label'), input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!data.settings.easylist[id];
         easylistControls[id] = input; label.append(input, document.createTextNode(data.easylist_catalog.display[id])); $('easylist-checks').append(label);
       }
       for (const source of data.settings.sources) addSource(source);
-      $('package-type').value = data.settings.package_type || 'names'; updatePackageWarning();
-      $('blocklist').value = (data.settings.blocklist || []).join('\n');
+      $('package-type').value = data.settings.package_type; updatePackageWarning();
+      $('blocklist').value = data.settings.blocklist.join('\n');
       $('allowlist').value = data.settings.allowlist.join('\n'); settingsLoaded = true;
       $('settings-message').textContent = '';
     } catch (error) { $('settings-message').textContent = error.message || 'Could not load list settings.'; }

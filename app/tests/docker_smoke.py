@@ -41,7 +41,7 @@ def main():
         (root / "fixture" / "hosts.txt").write_text("".join(f"0.0.0.0 d{i}.example.com\n" for i in range(10000)), encoding="utf-8")
         config = {"advertised_url": "http://127.0.0.1:8080", "allow_private_sources": True, "refresh_hours": 24}
         (root / "data" / "artifacts").mkdir()
-        settings = {"hagezi": {}, "sources": [{"url": f"http://{source}:8000/hosts.txt", "required": True}], "allowlist": []}
+        settings = {"hagezi": {}, "easylist": {}, "blocklist": [], "package_type": "names", "sources": [{"url": f"http://{source}:8000/hosts.txt", "required": True}], "allowlist": []}
         (root / "app_config" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
         (root / "data" / "options.json").write_text(json.dumps(config), encoding="utf-8")
         try:
@@ -57,7 +57,7 @@ def main():
             blob = wait_for(distribution + "/blobs/" + manifest["sha256"] + ".bin")
             assert manifest["format"] == 3 and manifest["count"] == 10000 and manifest["size"] == len(blob)
             assert hashlib.sha256(blob).hexdigest() == manifest["sha256"]
-            report = json.dumps({"report_version": 1, "node": "smoke-test", "firmware": None, "dns_port": 53, "partitions": [], "list_sha256": None, "update_state": "idle", "update_error": None, "component_version": "0.2.0", "list_installed_at": 0, "list_slot_capacity": 0, "update_prerequisites": []}).encode()
+            report = json.dumps({"report_version": 2, "dns_capacity_error": "none", "psram_largest_free_block": 0, "list_update_mode": 0, "list_psram": {"size": 0, "capacity": 0}, "list_flash_space": None, "psram_space": {"capacity": 0, "used": 0, "free": 0, "list": 0, "largest_free": 0, "copies": 0}, "node": "smoke-test", "firmware": None, "dns_port": 53, "partitions": [], "list_sha256": None, "update_state": "idle", "update_error": None, "component_version": "0.2.0", "list_installed_at": 0, "list_slot_capacity": 0, "update_prerequisites": []}).encode()
             request = urllib.request.Request(f"http://127.0.0.1:{ports[8081]}/node-report", data=report, method="POST")
             with urllib.request.urlopen(request, timeout=2) as response:
                 assert response.status == 204

@@ -30,7 +30,7 @@ HISTORY_LIMIT = 50
 RETAIN_RECENT = 5
 BLOB_GRACE_SECONDS = 7 * 24 * 3600
 # Keep in sync with COMPONENT_VERSION in components/dnshole/dnshole.h.
-LATEST_COMPONENT_VERSION = "0.2.6"
+LATEST_COMPONENT_VERSION = "0.2.7"
 
 
 def retry_delay(failures, base=60, cap=3600):
@@ -164,9 +164,9 @@ def configured_sources(config):
 
 
 def validate_settings(settings):
-    if not isinstance(settings, dict) or not {"hagezi", "sources", "allowlist"} <= set(settings) or set(settings) - {"hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type"}:
+    if not isinstance(settings, dict) or set(settings) != {"hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type"}:
         raise ValueError("Invalid settings")
-    if settings.get("package_type", "names") not in ("names", "fnv40", "fnv64"):
+    if settings["package_type"] not in ("names", "fnv40", "fnv64"):
         raise ValueError("Invalid package type")
     selected = settings["hagezi"]
     definition = CATALOGS["hagezi"]
@@ -179,7 +179,7 @@ def validate_settings(settings):
                 raise ValueError("Invalid HaGeZi selection")
         elif key not in definition["lists"] or key in grouped or type(value) is not bool:
             raise ValueError("Invalid HaGeZi selection")
-    easylist = settings.get("easylist", {})
+    easylist = settings["easylist"]
     if not isinstance(easylist, dict) or any(key not in CATALOGS["easylist"]["lists"] or type(value) is not bool for key, value in easylist.items()):
         raise ValueError("Invalid EasyList selection")
     sources, allowlist = settings["sources"], settings["allowlist"]
@@ -197,16 +197,13 @@ def validate_settings(settings):
             raise ValueError("Invalid custom source URL") from None
     if not isinstance(allowlist, list) or len(allowlist) > 10000 or any(not isinstance(x, str) or not normalize(x) for x in allowlist):
         raise ValueError("Invalid allowlist domain")
-    blocklist = settings.get("blocklist", [])
+    blocklist = settings["blocklist"]
     if not isinstance(blocklist, list) or len(blocklist) > 10000 or any(not isinstance(x, str) or not normalize(x) for x in blocklist):
         raise ValueError("Invalid blocklist domain")
     clean = {"hagezi": dict(selected), "sources": [dict(x) for x in sources], "allowlist": [normalize(x) for x in allowlist]}
-    if "package_type" in settings:
-        clean["package_type"] = settings["package_type"]
-    if "blocklist" in settings:
-        clean["blocklist"] = [normalize(x) for x in blocklist]
-    if "easylist" in settings:
-        clean["easylist"] = dict(easylist)
+    clean["package_type"] = settings["package_type"]
+    clean["blocklist"] = [normalize(x) for x in blocklist]
+    clean["easylist"] = dict(easylist)
     expanded = configured_sources(clean)
     if len(expanded) > 100 or (expanded and not any(source["required"] for source in expanded)):
         raise ValueError("Select at least one required source, with at most 100 sources in total")
@@ -348,9 +345,7 @@ class Generator:
         self.signing_key = signing_key(self.directory)
         self.public_key = self.signing_key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint).hex()
         self.lock = threading.Lock()
-        self.settings = {"hagezi": config.get("hagezi", {}), "sources": config.get("sources", []), "allowlist": config.get("allowlist", [])}
-        if "blocklist" in config:
-            self.settings["blocklist"] = config["blocklist"]
+        self.settings = {"hagezi": {}, "easylist": {}, "sources": [], "allowlist": [], "blocklist": [], "package_type": "names"}
         self.last_refresh_succeeded = None
         self.published_settings_digest = None
         try:
@@ -450,35 +445,33 @@ class Generator:
             pass
 
     def record_node(self, report, peer=None, persist=True):
-        if not isinstance(report, dict) or not {"report_version", "node", "partitions", "dns_port", "firmware", "list_sha256", "update_state", "update_error", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites"} <= set(report) or set(report) - {"report_version", "node", "partitions", "refresh_port", "refresh_token", "can_update", "can_test_detail", "list_sha256", "update_state", "update_error", "update_progress", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites", "dns_capacity_error", "psram_largest_free_block", "list_update_mode", "list_psram", "list_flash_space", "psram_space"}:
+        if not isinstance(report, dict) or not {"report_version", "node", "partitions", "dns_port", "firmware", "list_sha256", "update_state", "update_error", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites", "dns_capacity_error", "psram_largest_free_block", "list_update_mode", "list_psram", "list_flash_space", "psram_space"} <= set(report) or set(report) - {"report_version", "node", "partitions", "refresh_port", "refresh_token", "can_update", "can_test_detail", "list_sha256", "update_state", "update_error", "update_progress", "dns_port", "firmware", "list_storage", "component_version", "list_installed_at", "list_slot_capacity", "update_prerequisites", "dns_capacity_error", "psram_largest_free_block", "list_update_mode", "list_psram", "list_flash_space", "psram_space"}:
             raise ValueError("invalid node report")
-        psram_space = report.get("psram_space")
-        if psram_space is not None:
-            fields = {"capacity", "used", "free", "list", "largest_free"}
-            if (not isinstance(psram_space, dict) or not fields <= set(psram_space) or set(psram_space) - fields - {"copies"} or
-                    any(type(psram_space[k]) is not int or not 0 <= psram_space[k] <= 0xffffffff for k in fields) or
-                    ("copies" in psram_space and (type(psram_space["copies"]) is not int or not 0 <= psram_space["copies"] <= 4)) or
-                    psram_space["used"] + psram_space["free"] != psram_space["capacity"] or
-                    psram_space["list"] > psram_space["capacity"] or psram_space["largest_free"] > psram_space["free"]):
-                raise ValueError("invalid PSRAM space")
-            psram_space = dict(psram_space)
-        list_psram = report.get("list_psram")
-        if list_psram is not None:
-            if (not isinstance(list_psram, dict) or set(list_psram) != {"size", "capacity"} or
-                    any(type(list_psram[k]) is not int or not 0 <= list_psram[k] <= 0xffffffff for k in ("size", "capacity")) or
-                    list_psram["size"] > list_psram["capacity"]):
-                raise ValueError("invalid list PSRAM usage")
-            list_psram = dict(list_psram)
-        update_mode = report.get("list_update_mode")
-        if update_mode is not None and (type(update_mode) is not int or not 0 <= update_mode <= 6):
+        psram_space = report["psram_space"]
+        fields = {"capacity", "used", "free", "list", "largest_free", "copies"}
+        if (not isinstance(psram_space, dict) or set(psram_space) != fields or
+                any(type(psram_space[k]) is not int or not 0 <= psram_space[k] <= 0xffffffff for k in fields) or
+                psram_space["copies"] > 4 or
+                psram_space["used"] + psram_space["free"] != psram_space["capacity"] or
+                psram_space["list"] > psram_space["capacity"] or psram_space["largest_free"] > psram_space["free"]):
+            raise ValueError("invalid PSRAM space")
+        psram_space = dict(psram_space)
+        list_psram = report["list_psram"]
+        if (not isinstance(list_psram, dict) or set(list_psram) != {"size", "capacity"} or
+                any(type(list_psram[k]) is not int or not 0 <= list_psram[k] <= 0xffffffff for k in ("size", "capacity")) or
+                list_psram["size"] > list_psram["capacity"]):
+            raise ValueError("invalid list PSRAM usage")
+        list_psram = dict(list_psram)
+        update_mode = report["list_update_mode"]
+        if (type(update_mode) is not int or not 0 <= update_mode <= 6):
             raise ValueError("invalid list update mode")
-        psram = report.get("psram_largest_free_block")
-        if psram is not None and (type(psram) is not int or not 0 <= psram <= 0xffffffff):
+        psram = report["psram_largest_free_block"]
+        if (type(psram) is not int or not 0 <= psram <= 0xffffffff):
             raise ValueError("invalid PSRAM capacity")
-        if type(report["report_version"]) is not int or report["report_version"] != 1:
+        if type(report["report_version"]) is not int or report["report_version"] != 2:
             raise ValueError("unsupported node report version")
-        capacity_error = report.get("dns_capacity_error")
-        if capacity_error is not None and (not isinstance(capacity_error, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", capacity_error)):
+        capacity_error = report["dns_capacity_error"]
+        if (not isinstance(capacity_error, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", capacity_error)):
             raise ValueError("invalid DNS capacity error")
         prerequisites = report["update_prerequisites"]
         if (not isinstance(prerequisites, list) or len(prerequisites) > 8 or
@@ -829,7 +822,7 @@ class Generator:
             if address["error"]:
                 raise ValueError(address["error"])
             domains, warnings, statuses = set(), [], []
-            allowed = {normalize(x) for x in settings.get("allowlist", [])}
+            allowed = {normalize(x) for x in settings["allowlist"]}
             fd, temporary = tempfile.mkstemp(prefix="provenance-", suffix=".tmp", dir=self.directory)
             os.close(fd)
             provenance_path = Path(temporary)
@@ -872,7 +865,7 @@ class Generator:
                 self.source_results = list(results)
             if sources and len(domains) < MIN_COUNT:
                 raise ValueError(f"only {len(domains)} domains; minimum is {MIN_COUNT}")
-            custom_domains = set(settings.get("blocklist", []))
+            custom_domains = set(settings["blocklist"])
             if custom_domains:
                 source_id = len(sources)
                 provenance.execute("INSERT INTO source VALUES (?, ?)", (source_id, "Custom domains"))
@@ -880,12 +873,12 @@ class Generator:
                 domains.update(custom_domains)
                 if len(domains) > blocklist_format.MAX_COUNT:
                     raise ValueError("list exceeds domain count limit")
-            blob = finish_blob(domains, allowed, minimum=0, package_type=settings.get("package_type", "names"))
+            blob = finish_blob(domains, allowed, minimum=0, package_type=settings["package_type"])
             if blocklist_format.artifact_count(blob, normalize) != len(domains):
                 raise ValueError("artifact self-test failed")
             digest = hashlib.sha256(blob).hexdigest()
             url = address["url"] + "/blobs/" + digest + ".bin"
-            m = {"format": {"names": 3, "fnv40": 4, "fnv64": 5}[settings.get("package_type", "names")], "version": digest[:24], "url": url, "size": len(blob), "count": len(domains), "sha256": digest}
+            m = {"format": {"names": 3, "fnv40": 4, "fnv64": 5}[settings["package_type"]], "version": digest[:24], "url": url, "size": len(blob), "count": len(domains), "sha256": digest}
             try:
                 sequence = int((self.directory / "sequence.txt").read_text()) + 1
             except FileNotFoundError:
