@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1
+
+- Prepare release branches with stable names after checks pass, reject version downgrades, and recover missing release tags after a subsequent successful stable build.
+- Install the app test dependency in the scheduled catalog workflow.
+
 ## 0.8.0
 
 - Bump the app release version to 0.8.0; the component remains at 0.2.7.

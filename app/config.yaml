@@ -1,5 +1,5 @@
 name: DNShole Dashboard (Development)
-version: "0.8.0"
+version: "0.8.1"
 slug: dnshole_dashboard
 description: >-
   Manage DNS blocklists and allowlists, publish updates, and monitor ESPHome
