@@ -1,6 +1,7 @@
 #include "dnshole.h"
 #include "flash_slots.h"
 #include "psram_recovery.h"
+#include "udp_wait.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/application.h"
@@ -316,8 +317,8 @@ bool DNShole::send_report() {
   uint8_t update_state = update_result & 0xff;
   const char *update_status = update_state == 1 ? "updating" : update_state == 2 ? "error" : "idle";
   int used = report_listening_
-      ? snprintf(body, sizeof(body), "{\"report_version\":1,\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"refresh_port\":%u,\"refresh_token\":\"%s\",\"can_update\":%s,\"can_test_detail\":true,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_), static_cast<unsigned>(report_listen_port_), report_token_, can_update_.load() ? "true" : "false")
-      : snprintf(body, sizeof(body), "{\"report_version\":1,\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_));
+      ? snprintf(body, sizeof(body), "{\"report_version\":2,\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"refresh_port\":%u,\"refresh_token\":\"%s\",\"can_update\":%s,\"can_test_detail\":true,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_), static_cast<unsigned>(report_listen_port_), report_token_, can_update_.load() ? "true" : "false")
+      : snprintf(body, sizeof(body), "{\"report_version\":2,\"node\":\"%s\",\"list_sha256\":%s,\"update_state\":\"%s\",\"dns_port\":%u,\"partitions\":[", report_name_, digest_json, update_status, static_cast<unsigned>(port_));
   if (used < 0 || static_cast<size_t>(used) >= sizeof(body)) return false;
   unsigned count = 0;
   esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
@@ -775,6 +776,7 @@ void DNShole::run() {
   auto &query_ = network_->query;
   auto &response_ = network_->response;
   auto &domain_ = network_->domain;
+  unsigned ready_iterations = 0;
   for (;;) {
     udp_heartbeat_.store(xTaskGetTickCount());
     if (!listening_.load()) {
@@ -786,6 +788,19 @@ void DNShole::run() {
         vTaskDelay(pdMS_TO_TICKS(1000)); continue;
       }
       listening_.store(true);
+    }
+    int active_fds[UDP_SLOTS];
+    size_t active_count = 0;
+    for (const auto &request : requests_)
+      if (request.active) active_fds[active_count++] = request.fd;
+    // Wake periodically even without traffic to check upstream deadlines and
+    // the watchdog heartbeat. Ready sockets wake the loop immediately.
+    int ready = wait_for_udp(listener, active_fds, active_count, 50);
+    if (ready < 0) {
+      if (errno == EINTR) continue;
+      ESP_LOGW(TAG, "UDP select failed: %d", errno);
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      // Probe the sockets below so existing receive-error recovery can run.
     }
     sockaddr_in client{}; socklen_t client_len = sizeof(client);
     int n = recvfrom(listener, query_, sizeof(query_), 0, reinterpret_cast<sockaddr *>(&client), &client_len);
@@ -859,7 +874,13 @@ void DNShole::run() {
         } else if (!try_next_upstream(request)) send_failure(request);
       }
     }
-    vTaskDelay(pdMS_TO_TICKS(10));
+    // A continuously readable listener must not starve the idle task or other
+    // lower-priority work. Idle waits and timeout checks do not require a yield.
+    if (ready > 0) {
+      if (++ready_iterations >= 32) { ready_iterations = 0; vTaskDelay(1); }
+    } else {
+      ready_iterations = 0;
+    }
   }
 }
 }}  // namespace esphome::DNShole

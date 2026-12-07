@@ -18,7 +18,7 @@ import service
 from catalog import CATALOGS, HAGEZI
 
 
-NODE_STATUS = {"report_version": 1, "list_sha256": None, "update_state": "idle", "update_error": None,
+NODE_STATUS = {"report_version": 2, "dns_capacity_error": "none", "psram_largest_free_block": 0, "list_update_mode": 0, "list_psram": {"size": 0, "capacity": 0}, "list_flash_space": None, "psram_space": {"capacity": 0, "used": 0, "free": 0, "list": 0, "largest_free": 0, "copies": 0}, "list_sha256": None, "update_state": "idle", "update_error": None,
                "component_version": "0.2.0", "list_installed_at": 0, "list_slot_capacity": 0,
                "update_prerequisites": []}
 
@@ -30,7 +30,7 @@ class ContractTests(unittest.TestCase):
         for kind, version in (("fnv40", 4), ("fnv64", 5)):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
                 g = service.Generator({"advertised_url": "http://example.com:8080"}, tmp)
-                g.save_settings({"hagezi": {}, "sources": [], "blocklist": ["example.com"],
+                g.save_settings({"hagezi": {}, "easylist": {}, "sources": [], "blocklist": ["example.com"],
                                  "allowlist": ["safe.example.com"], "package_type": kind})
                 self.assertTrue(g.refresh(), g.error)
                 self.assertEqual(g.manifest["format"], version)
@@ -42,11 +42,11 @@ class ContractTests(unittest.TestCase):
                     fmt.hash_sections(blob[:-1])
 
     def test_easylist_settings_expand_and_survive_restart(self):
-        settings = {"hagezi": {}, "easylist": {"ads": True, "privacy": True}, "sources": [], "allowlist": []}
+        settings = {"hagezi": {}, "easylist": {"ads": True, "privacy": True}, "sources": [], "allowlist": [], "blocklist": [], "package_type": "names"}
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator({}, tmp)
             g.save_settings(settings)
-            self.assertEqual(service.Generator({}, tmp).settings, settings)
+            self.assertEqual(service.Generator({}, tmp).settings, service.validate_settings(settings))
             sources = service.configured_sources(settings)
             self.assertEqual([source["url"] for source in sources], list(CATALOGS["easylist"]["lists"].values()))
             with self.assertRaises(ValueError):
@@ -55,7 +55,7 @@ class ContractTests(unittest.TestCase):
                 service.validate_settings({**settings, "easylist": {"unknown": True}})
 
     def test_custom_blocklist_publication_and_restart(self):
-        settings = {"hagezi": {}, "sources": [], "allowlist": ["safe.ads.example.com"],
+        settings = {"hagezi": {}, "easylist": {}, "package_type": "names", "sources": [], "allowlist": ["safe.ads.example.com"],
                     "blocklist": ["ADS.Example.COM.", "child.ads.example.com", "other.example.org"]}
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator({"advertised_url": "http://example.com:8080"}, tmp)
@@ -82,6 +82,7 @@ class ContractTests(unittest.TestCase):
             "blocklist": ["manual.example.com"]}
         with tempfile.TemporaryDirectory() as tmp, patch.object(service, "MIN_COUNT", 2):
             g = service.Generator(config, tmp)
+            g.save_settings({**g.settings, **{key: config[key] for key in ("hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type") if key in config}})
             with patch.object(service, "fetch", return_value=["one.example.com"]):
                 self.assertFalse(g.refresh())
                 self.assertIn("minimum is 2", g.error)
@@ -97,6 +98,7 @@ class ContractTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp, patch.object(service, "MIN_COUNT", 1):
             g = service.Generator(config, tmp)
+            g.save_settings({**g.settings, **{key: config[key] for key in ("hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type") if key in config}})
             with patch.object(service, "fetch", side_effect=source_lines):
                 self.assertTrue(g.refresh(), g.error)
             blob = (Path(tmp) / (g.manifest["sha256"] + ".bin")).read_bytes()
@@ -122,6 +124,7 @@ class ContractTests(unittest.TestCase):
                  "child.allowed.sub.example.com", "sibling.sub.example.com", "notexample.com"]
         with tempfile.TemporaryDirectory() as tmp, patch.object(service, "MIN_COUNT", 1):
             g = service.Generator(config, tmp)
+            g.save_settings({**g.settings, **{key: config[key] for key in ("hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type") if key in config}})
             with patch.object(service, "fetch", return_value=lines), patch.object(g, "request_node_reports") as request:
                 self.assertTrue(g.refresh(), g.error)
                 request.assert_called_once_with(update=True)
@@ -217,6 +220,7 @@ class ContractTests(unittest.TestCase):
         lines = [f"d{i}.example.com" for i in range(10000)]
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator(config, tmp)
+            g.save_settings({**g.settings, **{key: config[key] for key in ("hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type") if key in config}})
             with patch.object(service, "fetch", return_value=lines), patch.object(service, "resolve_advertised_url") as resolve:
                 resolve.return_value = ("http://192.168.1.2:8080", "automatic")
                 self.assertTrue(g.refresh(), g.error)
@@ -247,9 +251,10 @@ class ContractTests(unittest.TestCase):
         config = {"advertised_url": "http://example.com:8080", "sources": [{"url": "https://example.com/list", "required": True}]}
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator(config, tmp)
+            g.save_settings({**g.settings, **{key: config[key] for key in ("hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type") if key in config}})
             with patch.object(service, "fetch", return_value=[f"d{i}.example.com" for i in range(10000)]):
                 self.assertTrue(g.refresh(), g.error)
-            g.save_settings({"hagezi": {}, "sources": [], "allowlist": []})
+            g.save_settings({"hagezi": {}, "easylist": {}, "sources": [], "allowlist": [], "blocklist": [], "package_type": "names"})
             with patch.object(service, "fetch", side_effect=AssertionError("empty selection must not download")):
                 self.assertTrue(g.refresh(), g.error)
             manifest = g.manifest
@@ -263,7 +268,7 @@ class ContractTests(unittest.TestCase):
             for invalid in (blob[:-1], blob + b"x", blob[:12] + b"\x01\x00\x00\x00"):
                 with self.assertRaises(ValueError):
                     list(service.blocklist_format.decode(invalid, service.normalize))
-            g.save_settings({"hagezi": {"fake": True}, "sources": [], "allowlist": []})
+            g.save_settings({"hagezi": {"fake": True}, "easylist": {}, "sources": [], "allowlist": [], "blocklist": [], "package_type": "names"})
             with patch.object(service, "fetch", return_value=[]):
                 self.assertFalse(g.refresh())
             self.assertEqual(g.manifest, manifest)
@@ -292,15 +297,15 @@ class ContractTests(unittest.TestCase):
     def test_settings_persistence_validation_and_failed_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator({"advertised_url": "http://example.com"}, tmp)
-            settings = {"hagezi": {"multi_list": "Pro"}, "sources": [], "allowlist": ["Example.COM."]}
+            settings = {"hagezi": {"multi_list": "Pro"}, "easylist": {}, "sources": [], "allowlist": ["Example.COM."], "blocklist": [], "package_type": "names"}
             g.save_settings(settings)
             self.assertEqual(g.settings["allowlist"], ["example.com"])
             restored = service.Generator({"advertised_url": "http://example.com"}, tmp)
             self.assertEqual(restored.settings, g.settings)
             with self.assertRaises(ValueError):
-                g.save_settings({"hagezi": {"fake": "false"}, "sources": [], "allowlist": []})
+                g.save_settings({"hagezi": {"fake": "false"}, "easylist": {}, "sources": [], "allowlist": [], "blocklist": [], "package_type": "names"})
             with self.assertRaises(ValueError):
-                g.save_settings({"hagezi": {}, "sources": [{"url": "http://user:pass@example.com", "required": True}], "allowlist": []})
+                g.save_settings({"hagezi": {}, "easylist": {}, "sources": [{"url": "http://user:pass@example.com", "required": True}], "allowlist": [], "blocklist": [], "package_type": "names"})
             g.lock.acquire()
             try:
                 with self.assertRaises(BlockingIOError):
@@ -328,12 +333,12 @@ class ContractTests(unittest.TestCase):
                 with self.assertRaises(HTTPError) as error:
                     urlopen(f"http://127.0.0.1:{public.server_port}/settings")
                 self.assertEqual(error.exception.code, 404)
-                invalid = Request(admin_url, data=json.dumps({"hagezi": {"fake": "invalid"}, "sources": [], "allowlist": []}).encode(), method="POST")
+                invalid = Request(admin_url, data=json.dumps({"hagezi": {"fake": "invalid"}, "easylist": {}, "sources": [], "allowlist": [], "blocklist": [], "package_type": "names"}).encode(), method="POST")
                 with self.assertRaises(HTTPError) as error:
                     urlopen(invalid)
                 self.assertEqual(error.exception.code, 400)
                 self.assertFalse((Path(tmp) / "settings.json").exists())
-                valid = Request(admin_url, data=json.dumps({"hagezi": {"fake": True}, "sources": [], "allowlist": []}).encode(), method="POST")
+                valid = Request(admin_url, data=json.dumps({"hagezi": {"fake": True}, "easylist": {}, "sources": [], "allowlist": [], "blocklist": [], "package_type": "names"}).encode(), method="POST")
                 with patch.object(service, "fetch", side_effect=OSError("unavailable")):
                     with urlopen(valid) as response:
                         self.assertTrue(json.load(response)["saved"])
@@ -346,11 +351,54 @@ class ContractTests(unittest.TestCase):
                 for thread in threads:
                     thread.join()
 
+    def test_incomplete_settings_are_rejected_without_overwriting_saved_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            g = service.Generator({}, root)
+            complete = dict(g.settings)
+            g.save_settings(complete)
+            saved_path = root / "settings.json"
+            saved = saved_path.read_bytes()
+            for field in complete:
+                incomplete = {key: value for key, value in complete.items() if key != field}
+                with self.subTest(missing=field):
+                    with self.assertRaises(ValueError):
+                        g.save_settings(incomplete)
+                    self.assertEqual(saved_path.read_bytes(), saved)
+                    self.assertEqual(g.settings, complete)
+                    saved_path.write_text(json.dumps(incomplete), encoding="utf-8")
+                    with self.assertRaisesRegex(RuntimeError, "Unable to load saved list settings"):
+                        service.Generator({}, root)
+                    self.assertEqual(json.loads(saved_path.read_text(encoding="utf-8")), incomplete)
+                    saved_path.write_bytes(saved)
+
+            server = service.ThreadingHTTPServer(("127.0.0.1", 0), service.handler(g, True))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                incomplete = {key: value for key, value in complete.items() if key != "package_type"}
+                request = Request(f"http://127.0.0.1:{server.server_port}/settings",
+                                  data=json.dumps(incomplete).encode(), method="POST")
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(request)
+                self.assertEqual(error.exception.code, 400)
+                self.assertEqual(saved_path.read_bytes(), saved)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+
+    def test_list_settings_are_not_loaded_from_app_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = service.Generator({"hagezi": {"fake": True}, "blocklist": ["ads.example.com"]}, tmp)
+            self.assertEqual(g.settings, {"hagezi": {}, "easylist": {}, "sources": [],
+                                          "allowlist": [], "blocklist": [], "package_type": "names"})
+
     def test_retained_settings_are_available_after_reinstall(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp) / "data"
             config = Path(tmp) / "app_config"
-            settings = {"hagezi": {"multi_list": "Pro", "fake": True},
+            settings = {"hagezi": {"multi_list": "Pro", "fake": True}, "easylist": {}, "blocklist": [], "package_type": "names",
                         "sources": [{"url": "https://example.com/list", "required": True}],
                         "allowlist": ["example.com"]}
             service.Generator({}, data, config).save_settings(settings)
@@ -362,7 +410,7 @@ class ContractTests(unittest.TestCase):
             thread.start()
             try:
                 with urlopen(f"http://127.0.0.1:{admin.server_port}/ingress/settings") as response:
-                    self.assertEqual(json.load(response)["settings"], settings)
+                    self.assertEqual(json.load(response)["settings"], service.validate_settings(settings))
                 self.assertEqual(len(service.configured_sources(restored.settings)), 3)
             finally:
                 admin.shutdown()
@@ -372,7 +420,7 @@ class ContractTests(unittest.TestCase):
     def test_settings_are_loaded_only_from_config_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             data, config = Path(tmp) / "data", Path(tmp) / "app_config"
-            service.Generator({}, data).save_settings({"hagezi": {"popup_ads": True}, "sources": [], "allowlist": []})
+            service.Generator({}, data).save_settings({"hagezi": {"popup_ads": True}, "easylist": {}, "sources": [], "allowlist": [], "blocklist": [], "package_type": "names"})
             self.assertEqual(service.Generator({}, data, config).settings["hagezi"], {})
 
     def test_domain_query_and_admin_endpoint(self):
@@ -461,6 +509,7 @@ class ContractTests(unittest.TestCase):
         lines = [f"d{i}.example.net" for i in range(10000)] + ["example.com", "child.example.com"]
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator(config, tmp)
+            g.save_settings({**g.settings, **{key: config[key] for key in ("hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type") if key in config}})
             with patch.object(service, "fetch", return_value=lines):
                 self.assertTrue(g.refresh(), g.error)
             digest = g.manifest["sha256"]
@@ -516,7 +565,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             report = {**NODE_STATUS, "node": "device", "dns_port": 53, "partitions": [], "firmware": None}
             g.record_node(report)
-            self.assertIsNone(g.node_status()[0]["psram_largest_free_block"])
+            self.assertEqual(g.node_status()[0]["psram_largest_free_block"], 0)
             for size in (0, 1024, 0xffffffff):
                 g.record_node({**report, "psram_largest_free_block": size})
                 self.assertEqual(g.node_status()[0]["psram_largest_free_block"], size)
@@ -543,7 +592,7 @@ class ContractTests(unittest.TestCase):
             part = {"name": "dnshole", "type": 1, "subtype": 64, "offset": 65536, "size": 8192, "encrypted": False}
             report = {**NODE_STATUS, "node": "device", "dns_port": 53, "firmware": None, "partitions": [part], "list_slot_capacity": 8192}
             flash = {"capacity": 8192, "reserved": 4096, "reclaimable": 4096, "copies": 1}
-            psram = {"capacity": 1000, "used": 600, "free": 400, "list": 450, "largest_free": 350}
+            psram = {"capacity": 1000, "used": 600, "free": 400, "list": 450, "largest_free": 350, "copies": 1}
             g.record_node({**report, "list_flash_space": flash, "psram_space": psram})
             self.assertEqual(g.node_status()[0]["list_flash_space"], flash)
             self.assertEqual(g.node_status()[0]["psram_space"], psram)
@@ -558,7 +607,7 @@ class ContractTests(unittest.TestCase):
             for bad in ({**psram, "free": 500}, {**psram, "largest_free": 401}, {**psram, "list": 1001}, {**psram, "used": True}):
                 with self.subTest(psram=bad), self.assertRaises(ValueError):
                     g.record_node({**report, "psram_space": bad})
-            g.record_node({**report, "list_flash_space": None, "psram_space": None})
+            g.record_node({**report, "list_flash_space": None})
             self.assertIsNone(g.node_status()[0]["list_flash_space"])
 
     def test_firmware_report(self):
@@ -583,7 +632,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": [],
                       "component_version": "0.1.0", "list_installed_at": 1767225600}
-            for version, expected in (("0.1.0", True), ("0.2.3", True), ("0.2.4", True), ("0.2.5", False), ("0.10.0", False)):
+            for version, expected in (("0.1.0", True), ("0.2.4", True), ("0.2.5", True), ("0.2.6", True), ("0.2.7", False), ("0.10.0", False)):
                 with self.subTest(version=version):
                     g.record_node({**report, "component_version": version})
                     node = g.node_status()[0]
@@ -737,7 +786,13 @@ class ContractTests(unittest.TestCase):
                     g.record_node({**report, "update_prerequisites": invalid})
             with self.assertRaises(ValueError):
                 g.record_node({key: value for key, value in report.items() if key != "update_prerequisites"})
-            for invalid in (None, True, 0, 2, "1"):
+            for field in ("dns_capacity_error", "psram_largest_free_block", "list_update_mode", "list_psram", "list_flash_space", "psram_space"):
+                with self.subTest(missing=field), self.assertRaises(ValueError):
+                    g.record_node({key: value for key, value in report.items() if key != field})
+            for field in ("dns_capacity_error", "psram_largest_free_block", "list_update_mode", "list_psram", "psram_space"):
+                with self.subTest(null=field), self.assertRaises(ValueError):
+                    g.record_node({**report, field: None})
+            for invalid in (None, True, 0, 1, "2"):
                 with self.subTest(version=invalid), self.assertRaises(ValueError):
                     g.record_node({**report, "report_version": invalid})
 
@@ -756,7 +811,7 @@ class ContractTests(unittest.TestCase):
                 with self.subTest(error=error), self.assertRaises(ValueError):
                     g.record_node({**report, "dns_capacity_error": error})
             g.record_node(report)
-            self.assertIsNone(g.node_status()[0]["dns_capacity_error"])
+            self.assertEqual(g.node_status()[0]["dns_capacity_error"], "none")
 
     def test_on_demand_device_requests(self):
         with tempfile.TemporaryDirectory() as tmp, service.socket.socket(service.socket.AF_INET, service.socket.SOCK_DGRAM) as listener:
@@ -1009,6 +1064,7 @@ class ContractTests(unittest.TestCase):
         config = {"advertised_url": "http://192.168.1.2:8080", "hagezi": {"multi_list": "Pro", "threat_list": "Mini"}}
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator(config, tmp)
+            g.save_settings({**g.settings, **{key: config[key] for key in ("hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type") if key in config}})
             values = [[f"d{i}.example.com" for i in range(10000)], ["d0.example.com", "extra.example.com"]]
             with patch.object(service, "fetch", side_effect=values):
                 self.assertTrue(g.refresh(), g.error)
@@ -1028,6 +1084,7 @@ class ContractTests(unittest.TestCase):
         ]}
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator(config, tmp)
+            g.save_settings({**g.settings, **{key: config[key] for key in ("hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type") if key in config}})
             snapshots = []
             def fetch_source(*args):
                 snapshots.append([dict(result) for result in g.source_results])
@@ -1100,6 +1157,7 @@ class ContractTests(unittest.TestCase):
         lines = [f"d{i}.example.com" for i in range(10000)]
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator(config, tmp)
+            g.save_settings({**g.settings, **{key: config[key] for key in ("hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type") if key in config}})
             with patch.object(service, "fetch", return_value=lines):
                 self.assertTrue(g.refresh(), g.error)
             m = g.manifest
@@ -1127,6 +1185,7 @@ class ContractTests(unittest.TestCase):
             (root / (digest + ".bin")).write_bytes(legacy)
             (root / "manifest.json").write_text(json.dumps(manifest))
             g = service.Generator(config, tmp)
+            g.save_settings({**g.settings, **{key: config[key] for key in ("hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type") if key in config}})
             self.assertIsNone(g.manifest)
             self.assertEqual((root / (digest + ".bin")).read_bytes(), legacy)
             with patch.object(service, "fetch", return_value=[f"d{i}.example.com" for i in range(10000)]):
@@ -1138,6 +1197,7 @@ class ContractTests(unittest.TestCase):
         config = {"advertised_url": "http://127.0.0.1:8080", "sources": [{"url": "http://example.com", "required": True}]}
         with tempfile.TemporaryDirectory() as tmp:
             g = service.Generator(config, tmp)
+            g.save_settings({**g.settings, **{key: config[key] for key in ("hagezi", "easylist", "sources", "allowlist", "blocklist", "package_type") if key in config}})
             server = service.ThreadingHTTPServer(("127.0.0.1", 0), service.handler(g))
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()

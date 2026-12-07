@@ -126,6 +126,8 @@
     .test-form label.test-detail { display:flex; align-items:center; align-self:end; min-height:44px; flex:0 0 auto; }
     .test-form input[type=checkbox] { width:18px; height:18px; margin:0; accent-color:var(--accent); }
     .test-result { flex-basis:100%; margin:0; overflow-wrap:anywhere; }
+    .test-result ul { margin:0; padding-left:1.4em; }
+    .test-result li + li { margin-top:4px; }
     .settings-form { display:grid; gap:16px; padding:20px; }
     .settings-form details { margin:0; padding:0; border:0; border-top:1px solid var(--line); border-radius:0; box-shadow:none; }
     .settings-form details[open] { padding-bottom:16px; }
@@ -221,7 +223,7 @@
       <label>Record type<select id="test-type"><option value="A">A</option><option value="AAAA">AAAA</option></select></label>
       <label class="test-detail"><input id="test-detailed" type="checkbox"> Detailed</label>
       <button class="refresh" id="test-submit" type="submit">Test domain</button>
-      <p class="test-result" id="test-result" role="status" aria-live="polite"></p>
+      <div class="test-result" id="test-result" role="status" aria-live="polite"></div>
     </form>
     <details><summary>About detailed results</summary><p class="caption">Detailed also checks the device's current filtering decision and the published list. The DNS and detailed tests are separate requests, so their results may differ if state changes between them. NXDOMAIN can also come from upstream.</p></details>
   </section>
@@ -509,16 +511,13 @@
           entry.append(label, size);
           entries.append(entry);
         }
-        if (node.list_psram || Number.isInteger(node.psram_largest_free_block)) {
+        {
           const entry = document.createElement('li'); entry.className = 'partition';
-          entry.title = (node.list_psram ? 'Total usable PSRAM reported by the device.' : 'Total usable PSRAM was not reported.') + (Number.isInteger(node.psram_largest_free_block) && node.psram_largest_free_block >= 0 ? ' Largest free contiguous block: ' + node.psram_largest_free_block.toLocaleString() + ' bytes at the time of the report.' : '');
+          entry.title = 'Total usable PSRAM reported by the device. Largest free contiguous block: ' + node.psram_largest_free_block.toLocaleString() + ' bytes at the time of the report.';
           const label = document.createElement('span'); label.textContent = 'PSRAM';
           const size = document.createElement('span');
-          size.textContent = !node.list_psram ? 'Unavailable' : node.list_psram.capacity === 0 ? 'No PSRAM' : node.list_psram.capacity.toLocaleString() + ' bytes';
+          size.textContent = node.list_psram.capacity === 0 ? 'No PSRAM' : node.list_psram.capacity.toLocaleString() + ' bytes';
           entry.append(label, size); entries.append(entry);
-        }
-        if (!entries.children.length) {
-          const unavailable = document.createElement('li'); unavailable.textContent = 'Unavailable'; entries.append(unavailable);
         }
         const version = document.createElement('p'); version.className = 'list-version';
         version.append(document.createTextNode('List version: '));
@@ -551,7 +550,7 @@
           const value = document.createElement('span');
           if (newListPercent !== null) {
             const percent = newListPercent;
-            value.textContent = percent.toLocaleString(undefined, {maximumFractionDigits: 1}) + (node.list_update_mode == null ? '% of update slot' : '% of list partition');
+            value.textContent = percent.toLocaleString(undefined, {maximumFractionDigits: 1}) + '% of list partition';
             value.dataset.state = percent > 100 ? 'error' : percent > 90 ? 'warning' : 'fit';
             estimate.title = 'Size comparison against the reported list capacity; it does not guarantee an update or flash rollback.';
           } else value.textContent = 'update slot capacity unavailable';
@@ -567,13 +566,13 @@
         slotUsage.title = flashSpace ? 'Used: ' + flashSpace.reserved.toLocaleString() + ' bytes\nFree: ' + flashSpace.reclaimable.toLocaleString() + ' bytes' : 'Partition usage unavailable.';
         const psramUsage = document.createElement('div');
         const psram = node.psram_space;
-        psramUsage.textContent = 'PSRAM usage: ' + (!psram ? 'unavailable' : psram.capacity === 0 ? 'no PSRAM' : percent(psram.used, psram.capacity) + (Number.isInteger(psram.copies) ? ' (' + psram.copies + (psram.copies === 1 ? ' copy)' : ' copies)') : ''));
-        const consistent = psram && psram.used >= psram.list;
+        psramUsage.textContent = 'PSRAM usage: ' + (psram.capacity === 0 ? 'no PSRAM' : percent(psram.used, psram.capacity) + ' (' + psram.copies + (psram.copies === 1 ? ' copy)' : ' copies)'));
+        const consistent = psram.used >= psram.list;
         const reserved = consistent ? (psram.used - psram.list).toLocaleString() + ' bytes' : 'unavailable';
         const listUsed = consistent ? psram.list.toLocaleString() + ' bytes' : 'unavailable';
-        const largestBlock = psram ? psram.largest_free : node.psram_largest_free_block;
+        const largestBlock = psram.largest_free;
         const psramFree = Number.isInteger(largestBlock) && largestBlock >= 0 ? largestBlock.toLocaleString() + ' bytes' : 'unavailable';
-        psramUsage.title = 'Reserved: ' + reserved + '\nUsed: ' + listUsed + '\nFree: ' + psramFree + (psram && psram.free > largestBlock ? '\nFragmented memory!' : '');
+        psramUsage.title = 'Reserved: ' + reserved + '\nUsed: ' + listUsed + '\nFree: ' + psramFree + (psram.free > largestBlock ? '\nFragmented memory!' : '');
         details.append(slotUsage, psramUsage, lastUpdated);
         {
           const component = document.createElement('div'); component.className = 'device-component';
@@ -677,12 +676,12 @@
         checkControls[id] = input; label.append(input, document.createTextNode(catalog.display[id])); $('settings-checks').append(label);
       }
       for (const id of Object.keys(data.easylist_catalog.lists)) {
-        const label = document.createElement('label'), input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!(data.settings.easylist || {})[id];
+        const label = document.createElement('label'), input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!data.settings.easylist[id];
         easylistControls[id] = input; label.append(input, document.createTextNode(data.easylist_catalog.display[id])); $('easylist-checks').append(label);
       }
       for (const source of data.settings.sources) addSource(source);
-      $('package-type').value = data.settings.package_type || 'names'; updatePackageWarning();
-      $('blocklist').value = (data.settings.blocklist || []).join('\n');
+      $('package-type').value = data.settings.package_type; updatePackageWarning();
+      $('blocklist').value = data.settings.blocklist.join('\n');
       $('allowlist').value = data.settings.allowlist.join('\n'); settingsLoaded = true;
       $('settings-message').textContent = '';
     } catch (error) { $('settings-message').textContent = error.message || 'Could not load list settings.'; }
@@ -727,23 +726,25 @@
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Test failed');
       const codes = {0:'NOERROR', 1:'FORMERR', 2:'SERVFAIL', 3:'NXDOMAIN', 4:'NOTIMP', 5:'REFUSED'};
-      result.textContent = data.dns_error || (node + ' returned ' + (codes[data.rcode] || 'DNS code ' + data.rcode) + ' for ' + data.domain + ' (' + type + '), with ' + data.answers + ' answer(s)' + (data.truncated ? ' (response truncated).' : '.'));
+      const lines = [data.dns_error || (node + ' returned ' + (codes[data.rcode] || 'DNS code ' + data.rcode) + ' for ' + data.domain + ' (' + type + '), with ' + data.answers + ' answer(s)' + (data.truncated ? ' (response truncated).' : '.'))];
       if (data.diagnostic) {
         const decisions = {blocked:'The device would block this domain.', forwarded:'The device would forward this domain.', disabled:'Filtering is disabled on the device.', no_list:'The device has no active list.', error:'The device could not read its list.'};
-        result.textContent += ' ' + (data.diagnostic.error || decisions[data.diagnostic.decision] || 'Detailed test unavailable.');
+        lines.push(data.diagnostic.error || decisions[data.diagnostic.decision] || 'Detailed test unavailable.');
       }
       const explanation = data.list_explanation;
-      if (!detailed) return;
-      if (!explanation || explanation.status === 'unavailable') result.textContent += ' Published list check unavailable.';
-      else {
-        result.textContent += explanation.status === 'allowed' ? ' Published allowlist permits this domain via ' + explanation.allowed_domain + '.' : explanation.status === 'matched' ? ' Published list matches ' + explanation.matched_domain + (explanation.matched_domain === data.domain ? ' exactly.' : ' as a parent domain.') : ' No matching domain or parent was found in the published list.';
-        result.textContent += explanation.device_list === 'current' ? ' The device last reported this publication.' : explanation.device_list === 'different' ? ' The device last reported a different list.' : ' The device list version is unknown.';
+      if (detailed && (!explanation || explanation.status === 'unavailable')) lines.push('Published list check unavailable.');
+      else if (detailed) {
+        lines.push(explanation.status === 'allowed' ? 'Published allowlist permits this domain via ' + explanation.allowed_domain + '.' : explanation.status === 'matched' ? 'Published list matches ' + explanation.matched_domain + (explanation.matched_domain === data.domain ? ' exactly.' : ' as a parent domain.') : 'No matching domain or parent was found in the published list.');
+        lines.push(explanation.device_list === 'current' ? 'The device last reported this publication.' : explanation.device_list === 'different' ? 'The device last reported a different list.' : 'The device list version is unknown.');
         if (Array.isArray(explanation.sources)) {
-          result.textContent += explanation.sources.length ? ' ' + (explanation.matched_domain || data.domain) + ' appeared in: ' + explanation.sources.join(', ') + '.' : ' No source contained ' + (explanation.matched_domain || data.domain) + '.';
-          if (explanation.allowlisted) result.textContent += ' ' + data.domain + ' was allowlisted for this publication.';
-          if (Array.isArray(explanation.domain_sources) && explanation.domain_sources.length) result.textContent += ' ' + data.domain + ' appeared in: ' + explanation.domain_sources.join(', ') + '.';
-        } else result.textContent += ' Source information is unavailable for this publication.';
+          lines.push(explanation.sources.length ? (explanation.matched_domain || data.domain) + ' appeared in: ' + explanation.sources.join(', ') + '.' : 'No source contained ' + (explanation.matched_domain || data.domain) + '.');
+          if (explanation.allowlisted) lines.push(data.domain + ' was allowlisted for this publication.');
+          if (Array.isArray(explanation.domain_sources) && explanation.domain_sources.length) lines.push(data.domain + ' appeared in: ' + explanation.domain_sources.join(', ') + '.');
+        } else lines.push('Source information is unavailable for this publication.');
       }
+      const list = document.createElement('ul');
+      for (const line of lines) { const item = document.createElement('li'); item.textContent = line; list.append(item); }
+      result.replaceChildren(list);
     } catch (error) { result.textContent = error.message || 'Could not test the domain.'; }
     finally { button.disabled = false; }
   });
