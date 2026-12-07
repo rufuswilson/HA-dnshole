@@ -62,7 +62,9 @@ def check(base, head):
         ("Component", component_changed, "components/dnshole/dnshole.h", COMPONENT_VERSION),
     ):
         old, new = version(base, path, pattern), version(head, path, pattern)
-        if changed and new <= old:
+        if new < old:
+            failures.append(f"{name} version decreased in {path} ({old} -> {new}).")
+        elif changed and new == old:
             failures.append(f"{name} files changed, but {path} version did not increase ({old} -> {new}).")
         else:
             print(f"{name}: {'files changed' if changed else 'no distributed file changes'}; version {old} -> {new}")
