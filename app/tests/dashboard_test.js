@@ -12,6 +12,8 @@ class Element {
   setAttribute(name, value) { this.attributes[name] = value; }
   remove() {}
   removeAttribute(name) { delete this.attributes[name]; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
 }
 const elements = new Map();
 const document = {
@@ -26,7 +28,6 @@ const settingsData = {catalog:{groups:{multi:['pro']}, lists:{pro:'https://examp
 let fail = false;
 const context = {
   document, location: {pathname: '/ingress/token/'}, localStorage: {getItem() {}, setItem() {}},
-  window: {confirm: () => true},
   fetch: async (url, options) => { requests.push({url, options}); return {ok: !fail, json: async () => url.endsWith('/test-domain') ? {domain:'example.com', rcode:3, answers:0, truncated:false, list_explanation:{status:'matched', matched_domain:'example.com', device_list:'different', sources:['source A','source B'], allowlisted:true}} : url.endsWith('/settings') ? settingsData : options.method === 'POST' ? {requested: 1, unsupported: 1, failed: 0} : data}; },
   setTimeout() { return 1; }, clearTimeout() {}, console,
 };
@@ -364,22 +365,34 @@ vm.runInNewContext(script, context);
   fail = false;
   const remove = elements.get('nodes').children[0].children[4].children.at(-1);
   assert.equal(remove.textContent, 'Remove device');
-  context.window.confirm = () => false;
   const before = requests.length;
   await remove.listeners.click();
+  assert.equal(elements.get('remove-dialog').open, true);
+  assert.match(elements.get('remove-description').textContent, /up-to-date.*reappear/);
+  elements.get('cancel-remove').listeners.click();
+  assert.equal(elements.get('remove-dialog').open, false);
   assert.equal(requests.length, before);
-  context.window.confirm = () => true;
+  remove.listeners.click();
   context.fetch = async (url, options = {}) => {
     requests.push({url, options});
     if (url.endsWith('/remove-device')) data.nodes = data.nodes.filter(node => node.node !== JSON.parse(options.body).node);
     return {ok:true, json:async () => data};
   };
-  await remove.listeners.click();
+  await elements.get('confirm-remove').listeners.click();
+  assert.equal(elements.get('remove-dialog').open, false);
   const removal = requests.findLast(request => request.url.endsWith('/remove-device'));
   assert.equal(removal.options.method, 'POST');
   assert.equal(JSON.parse(removal.options.body).node, 'up-to-date');
   assert.equal(elements.get('nodes').children.length, 2);
   assert.match(elements.get('device-refresh-status').textContent, /removed.*reappear/);
+  const secondRemove = elements.get('nodes').children[0].children[4].children.at(-1);
+  secondRemove.listeners.click();
+  context.fetch = async () => ({ok:false});
+  await elements.get('confirm-remove').listeners.click();
+  assert.equal(elements.get('remove-dialog').open, false);
+  assert.equal(elements.get('confirm-remove').disabled, false);
+  assert.match(elements.get('device-refresh-status').textContent, /Could not remove/);
+  context.fetch = async (url, options = {}) => { requests.push({url, options}); return {ok:true, json:async () => data}; };
   for (const [usage, expected] of [[{capacity: 0, used: 0, free: 0, list: 0, largest_free: 0, copies: 0}, 'no PSRAM'], [{capacity: 100, used: 80, free: 20, list: 60, largest_free: 15, copies: 1}, '80% (1 copy)'], [{capacity: 100, used: 80, free: 20, list: 60, largest_free: 15, copies: 2}, '80% (2 copies)'], [{capacity: 100, used: 80, free: 20, list: 60, largest_free: 15}, '80%']]) {
     data.nodes[0].psram_space = usage;
     await button.listeners.click();

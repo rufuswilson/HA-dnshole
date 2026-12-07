@@ -109,6 +109,11 @@
     .partition-encrypted { display:inline-flex; vertical-align:middle; margin-left:4px; color:var(--bad); }
     .partition-encrypted svg { width:14px; height:14px; }
     .device-card .remove-device { margin-top:14px; }
+    .remove-dialog { width:min(400px, calc(100% - 32px)); padding:24px; border:1px solid var(--line); border-radius:18px; background:var(--surface); color:var(--text); box-shadow:var(--shadow); }
+    .remove-dialog::backdrop { background:rgba(0,0,0,.5); }
+    .remove-dialog h2 { margin:0; font-size:20px; }
+    .remove-dialog p { overflow-wrap:anywhere; }
+    .remove-dialog-actions { display:flex; justify-content:flex-end; gap:8px; }
     .device-last-seen { color:var(--muted); font-size:12px; margin:10px 0 0; }
     .device-last-seen [data-stale="true"] { color:var(--unknown); font-weight:650; }
     .device-component { color:var(--muted); font-size:13px; margin:12px 0 0; }
@@ -242,6 +247,14 @@
   </section>
   <footer class="license-note">DNShole code is licensed under the <a href="https://polyformproject.org/licenses/noncommercial/1.0.0" target="_blank" rel="noopener noreferrer">PolyForm Noncommercial License 1.0.0</a>, which permits modification and redistribution for permitted purposes. Third-party materials have their own terms. &copy; DNShole contributors. &#183; <a href="https://wise.com/pay/me/cedricd38" target="_blank" rel="noopener noreferrer">Support the project</a></footer>
 </main>
+<dialog class="remove-dialog" id="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-description">
+  <h2 id="remove-title">Remove device?</h2>
+  <p id="remove-description"></p>
+  <div class="remove-dialog-actions">
+    <button class="theme" type="button" id="cancel-remove">Cancel</button>
+    <button class="refresh" type="button" id="confirm-remove">Remove device</button>
+  </div>
+</dialog>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
@@ -282,8 +295,16 @@
   }
   const pendingNodes = new Set();
   const requestedNodes = new Map();
-  async function removeDevice(nodeName, button) {
-    if (!window.confirm('Remove ' + nodeName + ' from the dashboard? It will reappear if it reports again.')) return;
+  let nodeToRemove = null;
+  function confirmRemoveDevice(nodeName) {
+    nodeToRemove = nodeName;
+    $('remove-description').textContent = 'Remove ' + nodeName + ' from the dashboard? It will reappear if it reports again.';
+    $('remove-dialog').showModal();
+  }
+  $('cancel-remove').addEventListener('click', () => $('remove-dialog').close());
+  $('confirm-remove').addEventListener('click', async () => {
+    const nodeName = nodeToRemove, button = $('confirm-remove');
+    if (!nodeName || button.disabled) return;
     const status = $('device-refresh-status');
     button.disabled = true;
     try {
@@ -292,10 +313,13 @@
       });
       if (!response.ok) throw new Error();
       requestedNodes.delete(nodeName);
+      $('remove-dialog').close();
       status.textContent = nodeName + ' removed. It will reappear if it reports again.';
+      if (pollInFlight) await pollInFlight;
       await poll();
-    } catch (_) { status.textContent = 'Could not remove ' + nodeName + '.'; button.disabled = false; }
-  }
+    } catch (_) { $('remove-dialog').close(); status.textContent = 'Could not remove ' + nodeName + '.'; }
+    finally { button.disabled = false; }
+  });
   async function updateDevice(nodeName, lastSeen) {
     const status = $('device-refresh-status');
     pendingNodes.add(nodeName);
@@ -572,7 +596,7 @@
         details.append(firmwareSize, partitionsLabel, entries);
         const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-device';
         remove.textContent = 'Remove device'; remove.setAttribute('aria-label', 'Remove ' + node.node);
-        remove.addEventListener('click', () => removeDevice(node.node, remove));
+        remove.addEventListener('click', () => confirmRemoveDevice(node.node));
         details.append(remove); row.append(details);
       }
       const lastSeen = document.createElement('div'); lastSeen.className = 'device-last-seen';

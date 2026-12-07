@@ -583,7 +583,7 @@ class ContractTests(unittest.TestCase):
             g = service.Generator({}, tmp)
             report = {**NODE_STATUS, "node": "device", "firmware": None, "dns_port": 53, "partitions": [],
                       "component_version": "0.1.0", "list_installed_at": 1767225600}
-            for version, expected in (("0.1.0", True), ("0.2.2", True), ("0.2.3", True), ("0.2.4", False), ("0.10.0", False)):
+            for version, expected in (("0.1.0", True), ("0.2.3", True), ("0.2.4", True), ("0.2.5", False), ("0.10.0", False)):
                 with self.subTest(version=version):
                     g.record_node({**report, "component_version": version})
                     node = g.node_status()[0]

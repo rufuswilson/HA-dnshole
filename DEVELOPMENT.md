@@ -2,17 +2,18 @@
 
 DNShole is an experimental Home Assistant app and ESPHome component.
 
-The generator publishes and restores format 3, documented in [BLOCKLIST_FORMAT.md](BLOCKLIST_FORMAT.md), with prefix-compressed names. The format and storage limits are provisional. The [component documentation](components/dnshole/README.md) describes its implementation limits and host and device integration checks.
+The generator publishes and restores formats 3 (prefix-compressed names), 4 (FNV-1a 40-bit hashes), and 5 (FNV-1a 64-bit hashes), documented in [BLOCKLIST_FORMAT.md](BLOCKLIST_FORMAT.md). The format and storage limits are provisional. The [component documentation](components/dnshole/README.md) describes its implementation limits and host and device integration checks.
 
 ## Tests
 
-The release checks workflow runs on pushes and pull requests. It runs the app and dashboard tests, the Docker image smoke test, ESPHome 2026.11.0 configuration and code generation tests, and the host-side C++ core and DNS TCP checks. These checks do not build firmware or replace Supervisor and physical-device testing.
+The release checks workflow runs on pushes and pull requests. It runs the app, dashboard, and maintenance-tool tests, the Docker image smoke test, ESPHome 2026.11.0 configuration and code generation tests, and the host-side C++ core, DNS cache, and DNS TCP checks. These checks do not build firmware or replace Supervisor and physical-device testing.
 
 Run the app tests with:
 
 ```sh
 python -m pip install cryptography==46.0.7
 python -m unittest discover -s app/tests -v
+python -m unittest discover -s tools/tests -v
 node app/tests/dashboard_test.js
 ```
 
@@ -23,7 +24,7 @@ python -m pip install esphome==2026.11.0
 python -m unittest discover -s component_tests -v
 ```
 
-The configuration tests skip when ESPHome is absent; install it before relying on their results. For the C++ core and DNS TCP checks, follow the commands in the [component documentation](components/dnshole/README.md).
+The configuration tests skip when ESPHome is absent; install it before relying on their results. For the C++ core, DNS cache, and DNS TCP checks, follow the commands in the [component documentation](components/dnshole/README.md).
 
 With Docker running, build and run the app smoke test:
 

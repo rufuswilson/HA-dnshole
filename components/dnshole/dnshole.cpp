@@ -153,7 +153,7 @@ void DNShole::setup() {
 }
 
 void DNShole::dump_config() {
-  ESP_LOGCONFIG(TAG, "DNShole prototype: UDP and TCP port %u, UDP slots %u, TCP workers %u",
+  ESP_LOGCONFIG(TAG, "DNShole: UDP and TCP port %u, UDP slots %u, TCP workers %u",
                 port_, static_cast<unsigned>(UDP_SLOTS), static_cast<unsigned>(TCP_WORKERS));
 }
 void DNShole::task_entry(void *arg) { static_cast<DNShole *>(arg)->run(); vTaskDelete(nullptr); }

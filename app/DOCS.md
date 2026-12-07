@@ -35,7 +35,7 @@ The app creates a signing key and sequence for authenticated updates. Configure 
 | Feature | What it does |
 | --- | --- |
 | DNS filtering | ESPHome nodes block listed domains and their subdomains; allowlist entries take precedence. |
-| Blocklist management | Select HaGeZi presets, add required or optional custom sources, and manage custom blocked and allowed domains in the dashboard. |
+| Blocklist management | Select HaGeZi or EasyList presets, add required or optional custom sources, and manage custom blocked and allowed domains in the dashboard. |
 | List updates | Automatically or manually refresh and publish lists; nodes poll for updates and can be prompted to check. Two flash slots retain a previous list for recovery when both lists fit. |
 | Update verification | Nodes validate list format and SHA-256; an optional publisher key enables signed manifest verification and replay protection. |
 | DNS forwarding | UDP and TCP over IPv4, A and AAAA queries, and ordered failover across up to four IPv4 upstream resolvers. |

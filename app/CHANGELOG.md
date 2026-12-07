@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.7
+
+- Add a confirmation dialog when removing a device and refresh the device list after removal.
+- Clarify list settings and device report documentation, and remove the obsolete Python prototype.
+- Update the ESPHome component to 0.2.5, removing the prototype label from its startup log.
+
 ## 0.7.6
 
 - Show waiting and processing states for each source during a list refresh, and retain completed and failed source results if the refresh stops.
