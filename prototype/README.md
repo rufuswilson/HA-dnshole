@@ -1,9 +1,0 @@
-# DNS and storage prototype
-
-This independent, host-side prototype exercises the project's provisional DHP2 contract. It is not an ESPHome component or a DNS server: the caller supplies a stable seekable binary file and owns socket I/O, forwarding, timeouts, update authentication and persistence. It does not implement A/B slots, downloading, integrity checks, or concurrent access. Validate a blob's advertised size and SHA-256 before opening it, and never modify a file while a Store uses it. An absent list can be represented by `None`, which forwards valid queries without filtering.
-
-`Store` validates the entire file on construction and uses file seeks and binary search over block first names; it never loads the blob or offset table into memory. Its maximum blob size is 14 MiB, maximum count is 1,835,008, maximum reconstructed name is 253 bytes, and each block has at most 64 entries. DNS accepts packets up to 512 bytes and names up to 255 wire bytes. Python object overhead, file buffering, interpreter heap and stack are **not** hard-capped: this is an algorithmic prototype, not an embedded RAM budget or a guarantee against memory exhaustion. The caller must cap concurrent requests; each invocation has its own bounded input and temporary data.
-
-`dns.decide` accepts only one uncompressed question, with no extra sections, and produces an NXDOMAIN reply for blocked names; valid allowed queries are returned for forwarding. It drops EDNS, compressed, multi-question, oversized and otherwise unsupported packets. It does not check upstream responses, implement TCP, or claim recursion availability. These restrictions make it unsuitable as a general DNS resolver. Storage failures must be treated as errors, not as a negative match.
-
-Run `python -m unittest discover -s prototype/tests -v` from the repository root.
